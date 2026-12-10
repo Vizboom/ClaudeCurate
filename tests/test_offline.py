@@ -1,0 +1,227 @@
+"""Unit tests that need no network: parsers and the criteria engine on synthetic evidence."""
+
+from pathlib import Path
+
+import pytest
+
+from claudecurate import acmg
+from claudecurate.curation import Curation, _words
+from claudecurate.sources import clinvar, cspec, literature, panelapp
+from claudecurate.sources.gnomad import Frequencies, GnomadResult
+from claudecurate.sources.insilico import Annotation, revel_strength
+from claudecurate.variant import parse_variant
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+# ---- input parsing ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text", ["19-38457545-C-T", "chr19:38457545 C>T", "19:g.38457545C>T", "chr19_38457545_C_T",
+                                  "19 38457545 C T", "chr19:38,457,545 C>T"])
+def test_parse_coordinate_forms(text):
+    v = parse_variant(text)
+    assert (v.chrom, v.pos, v.ref, v.alt) == ("19", 38457545, "C", "T")
+    assert v.gnomad_id == "19-38457545-C-T"
+
+
+def test_parse_mito_and_indel():
+    assert parse_variant("chrM:3243 A>G").chrom == "MT"
+    v = parse_variant("17-43124027-ACT-A")
+    assert (v.ref, v.alt, v.is_snv) == ("ACT", "A", False)
+
+
+def test_parse_rejects_nonsense():
+    with pytest.raises(ValueError):
+        parse_variant("RYR1 somewhere")
+
+
+# ---- PanelApp ------------------------------------------------------------------------------------
+
+def test_panelapp_reviews_parsed_from_page():
+    reviews = panelapp.parse_reviews((FIX / "panelapp_ryr1_141.html").read_text())
+    assert [r.reviewer.split(" (")[0] for r in reviews] == ["Bryony Thompson", "Zornitza Stark", "Crystle Lee"]
+    first = reviews[0]
+    assert first.rating.startswith("Green")
+    assert "gain-of-function" in first.comments[0][0]
+    assert first.publications == ["22473935", "30611313", "8220422", "12112081"]
+    assert first.current_diagnostic
+    assert "23553484" in reviews[2].comments[0][0]
+
+
+@pytest.mark.parametrize("moi,codes", [
+    ("BOTH monoallelic and biallelic, autosomal or pseudoautosomal", {"AD", "AR"}),
+    ("MONOALLELIC, autosomal or pseudoautosomal, NOT imprinted", {"AD"}),
+    ("BIALLELIC, autosomal or pseudoautosomal", {"AR"}),
+    ("X-LINKED: hemizygous mutation in males, biallelic mutations in females", {"XL", "AR"}),
+])
+def test_inheritance_codes(moi, codes):
+    assert panelapp.inheritance_codes(moi) == codes
+
+
+# ---- CSpec ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text,value", [
+    ("Popmax allele frequency >0.0038 (0.38%)", 0.0038),
+    ("filtering allele frequency ... is **≥0.0000486** **for AD variants**", 0.0000486),
+    ("FAF is above 0.1% (FAF > 0.001) in gnomAD", 0.001),
+    ("no numbers here", None),
+])
+def test_frequency_threshold_parsing(text, value):
+    assert cspec._first_frequency(text) == value
+
+
+# ---- ClinVar / HGMD text ---------------------------------------------------------------------------
+
+def test_extract_acmg_codes():
+    assert clinvar.extract_criteria("ACMG codes:PS4M, PM2, PM5, PP3, PP5") == ["PS4M", "PM2", "PM5", "PP3", "PP5"]
+    assert clinvar.extract_criteria("applied PVS1_Strong and PM2_Supporting") == ["PVS1_STRONG", "PM2_SUPPORTING"]
+
+
+def test_parse_hgmd_rows():
+    rows = literature.parse_hgmd("CM910349\tDM\tMalignant hyperthermia\tPMID:1774074\n"
+                                 "CM035591  DM?  Central core disease  12937085")
+    assert [(r.accession, r.hgmd_class, r.pmids) for r in rows] == [
+        ("CM910349", "DM", ["1774074"]), ("CM035591", "DM?", ["12937085"])]
+    assert "Malignant hyperthermia" in rows[0].phenotype
+
+
+def test_words_stemming():
+    assert "myopathy" in _words("Congenital Myopathies") and "myopathy" in _words("myopathy_Paediatric")
+
+
+# ---- criteria engine on synthetic evidence -------------------------------------------------------
+
+def _ann(**kw):
+    base = dict(gene="GENE1", transcript="NM_000001.1", mane=True, hgvsc="NM_000001.1:c.100C>T",
+                hgvsp="NP_000001.1:p.Arg34Cys", consequences=["missense_variant"], impact="MODERATE",
+                exon="2/10", intron=None, protein_pos=34, ref_aa="R", alt_aa="C", revel=0.5,
+                alphamissense=0.5, alphamissense_class="ambiguous", spliceai={"DS_AG": 0, "DS_AL": 0,
+                                                                              "DS_DG": 0, "DS_DL": 0.01})
+    base.update(kw)
+    return Annotation(**base)
+
+
+def _gnomad(found=True, ac=0, an=1_600_000, faf=None, hom=0, groups=None):
+    f = Frequencies(ac=ac, an=an, homozygotes=hom, faf95_grpmax=faf, faf95_grpmax_group="nfe" if faf else None,
+                    groups=groups or [{"id": "nfe", "ac": ac, "an": an}])
+    return GnomadResult(variant_id="1-1-C-T", found=found, joint=f if found else None,
+                        constraint={"oe_lof_upper": 0.3, "mis_z": 3.5})
+
+
+def _cur(ann, gn, moi="AD"):
+    cur = Curation("GENE1")
+    cur.annotation, cur.gnomad = ann, gn
+    cur.validity = []
+    from claudecurate.sources.clingen import ValidityCuration
+    cur.validity = [ValidityCuration("disease", "MONDO:1", moi, "Definitive", "GCEP", "SOP10", "2024", "")]
+    return cur
+
+
+def by(a, code):
+    return [c for c in a.criteria if c.code == code]
+
+
+def test_absent_missense_high_revel():
+    a = acmg.assess(_cur(_ann(revel=0.95), _gnomad(found=False)))
+    assert by(a, "PM2")[0].status == "met" and by(a, "PM2")[0].strength == "Supporting"
+    assert by(a, "PP3")[0].status == "met" and by(a, "PP3")[0].strength == "Strong"
+    assert by(a, "BP4")[0].status == "not met"
+    assert a.points == 5 and a.classification == "Uncertain significance"
+
+
+def test_common_variant_is_ba1():
+    a = acmg.assess(_cur(_ann(revel=0.1), _gnomad(ac=200_000, faf=0.12, groups=[{"id": "nfe", "ac": 200_000,
+                                                                               "an": 1_600_000}])))
+    assert by(a, "BA1")[0].status == "met"
+    assert a.classification.startswith("Benign")
+
+
+def test_revel_bands():
+    assert revel_strength(0.95) == ("Strong", None)
+    assert revel_strength(0.80) == ("Moderate", None)
+    assert revel_strength(0.65) == ("Supporting", None)
+    assert revel_strength(0.50) == (None, None)
+    assert revel_strength(0.20) == (None, "Supporting")
+    assert revel_strength(0.01) == (None, "Strong")
+
+
+def test_spliceai_blocks_bp4_for_missense():
+    a = acmg.assess(_cur(_ann(revel=0.1, spliceai={"DS_AG": 0.5, "DS_AL": 0, "DS_DG": 0, "DS_DL": 0}),
+                         _gnomad(found=False)))
+    assert by(a, "BP4")[0].status == "not met"
+    assert by(a, "PP3")[0].status == "met"
+
+
+def test_nonsense_mid_gene_gets_pvs1():
+    ann = _ann(consequences=["stop_gained"], hgvsp="p.Arg34Ter", alt_aa="*", revel=None, exon="3/10")
+    a = acmg.assess(_cur(ann, _gnomad(found=False)))
+    pvs1 = by(a, "PVS1")[0]
+    assert pvs1.status == "met" and pvs1.strength == "Very Strong"
+    assert by(a, "PP3")[0].status == "not applicable"
+    assert a.classification == "Likely pathogenic"  # PVS1 (8) + PM2_Supporting (1)
+
+
+def test_nonsense_last_exon_needs_review():
+    ann = _ann(consequences=["stop_gained"], alt_aa="*", revel=None, exon="10/10")
+    a = acmg.assess(_cur(ann, _gnomad(found=False)))
+    assert by(a, "PVS1")[0].status == "consider"
+
+
+def test_vcep_thresholds_override_defaults():
+    vcep = cspec.VCEPSpec("GN999", "Test VCEP", "Released", "1.0", "", "1", ["GENE1"], [])
+    vcep.criteria["BA1"] = cspec.CriterionSpec("BA1", "", {"Stand Alone": ("Applicable", "FAF > 0.001")})
+    vcep.criteria["PM2"] = cspec.CriterionSpec("PM2", "", {"Moderate": ("Not applicable", ""),
+                                                           "Supporting": ("Not applicable", "")})
+    cur = _cur(_ann(), _gnomad(ac=5000, faf=0.002))
+    cur.vcep, cur.vceps = vcep, [vcep]
+    a = acmg.assess(cur)
+    assert by(a, "BA1")[0].status == "met"  # 0.002 > VCEP 0.001, though below the SVI 5%
+
+
+def test_vcep_can_switch_a_criterion_off():
+    vcep = cspec.VCEPSpec("GN999", "Test VCEP", "Released", "1.0", "", "1", ["GENE1"], [])
+    vcep.criteria["PM2"] = cspec.CriterionSpec("PM2", "", {"Supporting": ("Not applicable", "")})
+    cur = _cur(_ann(), _gnomad(found=False))
+    cur.vcep, cur.vceps = vcep, [vcep]
+    assert by(acmg.assess(cur), "PM2")[0].status == "not applicable"
+
+
+def test_pm1_from_vcep_residue_ranges():
+    vcep = cspec.VCEPSpec("GN999", "Test VCEP", "Released", "1.0", "u", "1", ["GENE1"], [])
+    vcep.criteria["PM1"] = cspec.CriterionSpec("PM1", "", {
+        "Moderate": ("Applicable with VCEP specification", "Residues 1-552 and 2,101-2,458"),
+        "Supporting": ("Applicable", "Residues 4,631-4,991")})
+    cur = _cur(_ann(protein_pos=2200), _gnomad(found=False))
+    cur.vcep, cur.vceps = vcep, [vcep]
+    pm1 = by(acmg.assess(cur), "PM1")[0]
+    assert pm1.status == "met" and pm1.strength == "Moderate"
+    cur.annotation = _ann(protein_pos=4700)
+    assert by(acmg.assess(cur), "PM1")[0].strength == "Supporting"
+
+
+def test_pm5_and_ps1_from_same_codon():
+    cur = _cur(_ann(), _gnomad(found=False))
+    cur.codon = [
+        clinvar.CodonVariant("1", "x", "R34H", "Pathogenic", "criteria provided, multiple submitters", False),
+        clinvar.CodonVariant("2", "y", "R34C", "Likely pathogenic", "criteria provided, single submitter", True),
+    ]
+    a = acmg.assess(cur)
+    assert by(a, "PM5")[0].status == "met"
+    assert by(a, "PS1")[0].status == "met"
+
+
+def test_points_to_classes():
+    a = acmg.Assessment([acmg.Criterion("PVS1", "Very Strong", "met", ""),
+                         acmg.Criterion("PS3", "Strong", "met", "")], None, [])
+    assert a.points == 12 and a.classification == "Pathogenic"
+    b = acmg.Assessment([acmg.Criterion("BS1", "Strong", "met", ""),
+                         acmg.Criterion("BP4", "Supporting", "met", "")], None, [])
+    assert b.points == -5 and b.classification == "Likely benign"
+
+
+def test_prose_residue_change_detected():
+    ann = _ann(protein_pos=614, ref_aa="R", alt_aa="C")
+    low = "a substitution of cysteine for arginine 614 in the ryanodine receptor"
+    assert literature._names_residue_change(low, ann)
+    assert not literature._names_residue_change("arginine 614 is conserved", ann)
+    assert not literature._names_residue_change("cysteine for arginine 6140", ann)

@@ -1,0 +1,204 @@
+"""Holds one curation's evidence and runs each step, recording failures per step instead of aborting."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from .sources import clingen, clinvar, cspec, genereviews, gnomad, insilico, literature, lovd, panelapp, protein
+from .variant import Variant, parse_variant
+
+
+_STOP = {"and", "the", "of", "with", "to", "related", "disease", "disorder", "disorders", "syndrome", "panel",
+          "gene", "type", "autosomal", "dominant", "recessive", "inheritance", "mim", "susceptibility"}
+
+
+def _words(text: str) -> set[str]:
+    """Lower-case content words, crudely stemmed so 'myopathies' matches 'myopathy'."""
+    import re
+    out = set()
+    for w in re.findall(r"[a-z]{4,}", text.lower()):
+        if w in _STOP:
+            continue
+        for suf in ("ies", "es", "s"):
+            if w.endswith(suf) and len(w) > len(suf) + 3:
+                w = w[: -len(suf)] + ("y" if suf == "ies" else "")
+                break
+        out.add(w)
+    return out
+
+
+@dataclass
+class Curation:
+    gene: str
+    variant: Variant | None = None
+    gene_summary: panelapp.GeneSummary | None = None
+    panel: panelapp.PanelContext | None = None
+    validity: list[clingen.ValidityCuration] = field(default_factory=list)
+    vceps: list[cspec.VCEPSpec] = field(default_factory=list)
+    vcep: cspec.VCEPSpec | None = None
+    gene_reviews: list[genereviews.GeneReview] = field(default_factory=list)
+    gnomad: gnomad.GnomadResult | None = None
+    annotation: insilico.Annotation | None = None
+    protein: protein.ProteinContext | None = None
+    clinvar: list[clinvar.ClinVarRecord] = field(default_factory=list)
+    codon: list[clinvar.CodonVariant] = field(default_factory=list)
+    lovd: list[lovd.LovdEntry] = field(default_factory=list)
+    hgmd: list[literature.HgmdEntry] = field(default_factory=list)
+    mastermind_pmids: list[str] = field(default_factory=list)
+    literature: list[literature.LiteratureItem] = field(default_factory=list)
+    errors: dict[str, str] = field(default_factory=dict)
+
+    # ---- helpers -----------------------------------------------------------------------------
+    def _run(self, step: str, fn: Callable[[], Any]) -> Any:
+        try:
+            self.errors.pop(step, None)
+            return fn()
+        except Exception as e:  # every source is optional; record and carry on
+            self.errors[step] = f"{e.__class__.__name__}: {e}"
+            return None
+
+    @property
+    def inheritance(self) -> set[str]:
+        """AD/AR/XL from the chosen panel, falling back to ClinGen curations."""
+        if self.panel:
+            codes = panelapp.inheritance_codes(self.panel.entry.moi)
+            if codes:
+                return codes
+        return {c.moi for c in self.validity if c.moi in ("AD", "AR", "XL", "XLR", "XLD")}
+
+    # ---- steps -------------------------------------------------------------------------------
+    def set_variant(self, text: str, assembly: str = "GRCh38") -> None:
+        self.variant = self._run("variant", lambda: parse_variant(text, assembly))
+
+    def step_gene(self) -> None:
+        self.gene_summary = self._run("panelapp", lambda: panelapp.gene_summary(self.gene))
+
+    def step_panel(self, panel_id: int) -> None:
+        if not self.gene_summary:
+            return
+        entry = next((p for p in self.gene_summary.panels if p.panel_id == panel_id), None)
+        if entry:
+            self.panel = self._run("panel", lambda: panelapp.panel_context(self.gene, entry))
+
+    def step_validity(self) -> None:
+        self.validity = self._run("clingen", lambda: clingen.gene_validity(self.gene)) or []
+
+    def step_vcep(self) -> None:
+        self.vceps = self._run("cspec", lambda: cspec.find_vceps(self.gene)) or []
+        for v in self.vceps:
+            self._run("cspec", lambda v=v: cspec.load_criteria(v))
+        if self.vceps and not self.vcep:
+            self.vcep = self.best_vcep()
+
+    def vcep_disease_names(self, v: cspec.VCEPSpec) -> list[str]:
+        """MONDO ids from CSpec, named via the ClinGen validity curations where possible."""
+        names = {c.mondo: c.disease for c in self.validity}
+        return [names.get(d["mondo"], d["mondo"]) for d in v.diseases]
+
+    def best_vcep(self) -> cspec.VCEPSpec | None:
+        """Pick the rule set that fits the chosen panel: disease overlap first, then inheritance.
+
+        A gene can have several VCEPs (RYR1: malignant hyperthermia vs congenital myopathy) whose
+        thresholds differ by orders of magnitude, so the disease context matters more than anything.
+        """
+        if not self.vceps:
+            return None
+        moi_words = {"AD": "dominant", "AR": "recessive", "XL": "x-linked"}
+        want = {moi_words[c] for c in self.inheritance if c in moi_words}
+        context = ""
+        if self.panel:
+            e = self.panel.entry
+            context = " ".join([e.panel_name, *e.phenotypes, *e.relevant_disorders])
+        ctx_words = _words(context)
+
+        def score(v: cspec.VCEPSpec):
+            vwords = _words(" ".join([v.vcep.replace("Variant Curation Expert Panel", ""),
+                                      *self.vcep_disease_names(v)]))
+            overlap = len(ctx_words & vwords)
+            mois = " ".join(m for d in v.diseases for m in d["moi"]).lower()
+            moi_match = any(w in mois for w in want)
+            return (-overlap, v.status != "Released", not moi_match, v.svi_id)
+        return sorted(self.vceps, key=score)[0]
+
+    def step_genereviews(self) -> None:
+        self.gene_reviews = self._run("genereviews", lambda: genereviews.gene_reviews(self.gene)) or []
+
+    def step_gnomad(self) -> None:
+        if self.variant:
+            self.gnomad = self._run("gnomad", lambda: gnomad.lookup(self.variant.gnomad_id, self.gene))
+
+    def step_insilico(self) -> None:
+        if self.variant:
+            self.annotation = self._run("insilico", lambda: insilico.annotate(self.variant, self.gene))
+
+    def step_protein(self) -> None:
+        self.protein = self._run("protein", lambda: protein.protein_context(self.gene, self.annotation))
+
+    def step_databases(self) -> None:
+        if not self.variant:
+            return
+        self.clinvar = self._run("clinvar", lambda: clinvar.records_for(self.variant)) or []
+        if self.annotation and self.annotation.protein_short:
+            own = {r.variation_id for r in self.clinvar}
+            codon = self._run("clinvar_codon", lambda: clinvar.same_codon(
+                self.gene, self.annotation.protein_short, self.annotation.alt_aa)) or []
+            self.codon = [c for c in codon if c.variation_id not in own]
+        self.lovd = self._run("lovd", lambda: lovd.entries_for(
+            self.gene, self.variant, self.annotation.hgvsc if self.annotation else None)) or []
+
+    def step_literature(self, hgmd_text: str = "", mastermind_token: str = "", mastermind_text: str = "") -> None:
+        self.hgmd = literature.parse_hgmd(hgmd_text) if hgmd_text.strip() else []
+        mm = []
+        if mastermind_token:
+            mm = self._run("mastermind", lambda: literature.mastermind_articles(
+                mastermind_token, self.gene, self.annotation)) or []
+        if mastermind_text.strip():
+            mm += literature._pmids(mastermind_text)
+        self.mastermind_pmids = list(dict.fromkeys(mm))
+        self.literature = self._run("literature", lambda: literature.categorise(
+            self.pmid_sources(), self.annotation)) or []
+
+    def pmid_sources(self) -> dict[str, list[str]]:
+        """Every PMID collected so far, with where it came from."""
+        out: dict[str, list[str]] = {}
+
+        def add(pmids, label):
+            for p in pmids:
+                p = str(p).strip()
+                if p.isdigit():
+                    out.setdefault(p, [])
+                    if label not in out[p]:
+                        out[p].append(label)
+
+        for e in self.hgmd:
+            add(e.pmids, f"HGMD {e.accession}".strip())
+        add(self.mastermind_pmids, "Mastermind")
+        for r in self.clinvar:
+            for s in r.submissions:
+                add(s.pmids, f"ClinVar ({s.submitter[:40]})")
+        if self.protein:
+            add([a.pmid for a in self.protein.variant_literature], "PubMed variant search")
+            for v in self.protein.same_residue_variants:
+                add(v["pmids"], f"UniProt {v['id']} {v['change']}")
+        if self.panel:
+            add(self.panel.all_pmids, "PanelApp review")
+        for c in self.validity:
+            add(c.pmids, "ClinGen gene validity")
+        return out
+
+    def run_all(self, panel_id: int | None = None, **lit) -> "Curation":
+        self.step_gene()
+        if panel_id is None and self.gene_summary and self.gene_summary.panels:
+            panel_id = self.gene_summary.panels[0].panel_id
+        if panel_id is not None:
+            self.step_panel(panel_id)
+        self.step_validity()
+        self.step_vcep()
+        self.step_genereviews()
+        self.step_gnomad()
+        self.step_insilico()
+        self.step_protein()
+        self.step_databases()
+        self.step_literature(**lit)
+        return self
