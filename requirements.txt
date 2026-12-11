@@ -1,0 +1,6 @@
+# Used by Streamlit Community Cloud and other hosts. Keep in step with pyproject.toml.
+# Streamlit is held at the version whose download internals were tested (see claudecurate/privacy.py).
+requests>=2.31
+streamlit[auth]>=1.68,<1.69
+python-docx>=1.1
+anthropic>=1.0
