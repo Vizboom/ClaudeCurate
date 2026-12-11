@@ -52,10 +52,11 @@ class Frequencies:
 
     @property
     def grpmax_af(self) -> tuple[float, str | None]:
-        """Highest allele frequency among ancestry groups (excludes 'remaining' and Amish, as gnomAD does)."""
+        """Highest allele frequency among ancestry groups, as gnomAD's grpmax: leaves out the bottlenecked
+        groups (Amish, Ashkenazi Jewish, Finnish, Middle Eastern) and 'remaining'."""
         best, name = 0.0, None
         for g in self.groups:
-            if g["id"] in ("remaining", "ami") or not g["an"]:
+            if g["id"] in ("remaining", "ami", "asj", "fin", "mid") or not g["an"]:
                 continue
             f = g["ac"] / g["an"]
             if f > best:

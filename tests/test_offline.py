@@ -467,3 +467,46 @@ def test_domain_plot_draws_png():
                         missense=MissenseMap("NM_1", [(614, "R614H", "P/LP"), (700, "A700V", "B/LB")], {}))
     png = domain_plot.render(dm, "RYR1", "p.Arg614Cys", dpi=60)
     assert png.startswith(b"\x89PNG")
+
+
+# ---- transcript summary, cut-offs, decimals ----------------------------------------------------------
+def test_transcript_summary_prefers_mane_then_clinvar():
+    from claudecurate.sources.clinvar import ClinVarRecord
+    cur = _cur(_ann(), _gnomad())
+    ts = cur.transcript_summary()
+    assert (ts.line, ts.basis) == ("NM_000001.1:c.100C>T p.(Arg34Cys)", "MANE Select")
+    cur.annotation = _ann(mane=False, transcript="NM_999.1", hgvsc="NM_999.1:c.5C>T", hgvsp="NP_9.1:p.Arg2Cys")
+    cur.clinvar = [ClinVarRecord("1", "NM_000002.3(GENE1):c.200C>T (p.Arg67Cys)", "Pathogenic", "", "", [])]
+    ts = cur.transcript_summary()
+    assert ts.line == "NM_000002.3:c.200C>T p.(Arg67Cys)" and ts.basis.startswith("ClinVar")
+    cur.clinvar = []
+    assert cur.transcript_summary().basis.startswith("Ensembl VEP")
+
+
+def test_lab_cutoffs_and_vcep_override():
+    from claudecurate import cutoffs
+    k = cutoffs.for_vcep(None)
+    assert (k.revel.value, k.spliceai.value, k.mis_z.value, k.pli.value) == (0.64, 0.2, 2.0, 0.1)
+    assert k.revel_tone(0.641)[0] == "pathogenic" and k.revel_tone(0.2)[0] == "benign"
+    assert k.revel_tone(0.5)[0] == "neutral" and k.tone(0.05, k.pli)[0] == "caution"
+    vcep = cspec.VCEPSpec("GN999", "Test VCEP", "Released", "1.0", "", "1", ["GENE1"], [])
+    vcep.criteria["PP3"] = cspec.CriterionSpec("PP3", "", {"Supporting": ("Applicable", "REVEL score ≥0.75")})
+    k = cutoffs.for_vcep(vcep)
+    assert k.revel.value == 0.75 and "GN999" in k.revel.source and k.spliceai.source == "lab default"
+
+
+def test_engine_uses_lab_cutoffs():
+    a = acmg.assess(_cur(_ann(revel=0.641), _gnomad(found=False)))
+    assert by(a, "PP3")[0].status == "met"                       # 0.64 lab cut-off, not 0.644
+    gn = _gnomad(found=False)
+    gn.constraint = {"mis_z": 2.5, "pli": 0.05}
+    a = acmg.assess(_cur(_ann(), gn))
+    assert by(a, "PP2") and by(a, "PP2")[0].status == "consider"  # missense Z > 2
+    null = _ann(consequences=["stop_gained"], exon="2/10", revel=None)
+    pvs1 = by(acmg.assess(_cur(null, gn)), "PVS1")[0]
+    assert pvs1.status == "consider" and "tolerates loss of function" in pvs1.reasoning
+
+
+def test_frequencies_as_decimals():
+    from claudecurate.cutoffs import decimal
+    assert decimal(1.23e-5) == "0.0000123" and decimal(0.0512) == "0.0512" and decimal(None) == "n/a"

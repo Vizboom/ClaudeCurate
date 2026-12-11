@@ -181,6 +181,19 @@ the Word report. The domain table and the literature sit in expanders below it.
 * **Feeds PM1.** When no VCEP PM1 rule places the residue, these counts become a PM1 "consider" note. A VCEP that
   does not use PM1 is respected.
 
+## Transcript, cut-offs and frequencies
+
+* The title shows the variant on its **MANE Select** transcript with the c. and the predicted p. in brackets,
+  e.g. `NM_000540.3:c.1840C>T p.(Arg614Cys)`. Without MANE Select it uses ClinVar's transcript for the variant,
+  then the Ensembl VEP transcript, and says which.
+* Scores are coloured against the cut-offs the criteria use: red meets a pathogenic cut-off, green a benign
+  one, amber a caution, grey none. Lab defaults: REVEL ≥0.64 (PP3), SpliceAI ≥0.2 (PP3), missense Z >2
+  (PP2 to consider), pLI ≤0.1 (LoF-tolerant: check the mechanism before PVS1); REVEL ≤0.29 and SpliceAI ≤0.1
+  for BP4. A VCEP that gives its own number replaces the default, and the page names the source. The defaults
+  are in `claudecurate/cutoffs.py`.
+* Allele frequencies, groupmax AF and groupmax FAF95 are shown as decimals. Groupmax leaves out the
+  bottlenecked groups (Amish, Ashkenazi Jewish, Finnish, Middle Eastern), as gnomAD does.
+
 ## Backup sources
 
 Shared cloud hosts are sometimes rate-limited or blocked by Ensembl or NCBI. If Ensembl VEP fails, the

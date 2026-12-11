@@ -18,10 +18,11 @@ privacy.silence()  # before anything else: no log line or traceback may carry th
 
 import streamlit as st  # noqa: E402
 
-from claudecurate import acmg, domain_plot, report_docx
+from claudecurate import acmg, cutoffs, domain_plot, report_docx
 from claudecurate.auth import require_invited_user  # noqa: E402
 from claudecurate.config import ENABLE_HGMD_MASTERMIND
 from claudecurate.curation import Curation
+from claudecurate.curation import _predicted as predicted_p
 from claudecurate.sources.literature import HGMD_CLASSES
 
 st.set_page_config(page_title="ClaudeCurate", page_icon="🧬", layout="wide")
@@ -146,6 +147,7 @@ if not cur:
 if cur.variant:
     lift = f" · lifted from {cur.variant.lifted_from}" if cur.variant.lifted_from else ""
     st.markdown(f"## {cur.gene} · {cur.variant.label}{lift}")
+ts_slot = st.container()  # filled once the evidence (VEP, ClinVar) is in, so it sits under the title
 show_error(cur, "variant", "panelapp")
 if not cur.gene_summary:
     st.stop()
@@ -195,6 +197,13 @@ if go:
 
 if not st.session_state.get("panel_done"):
     st.stop()
+
+ts = cur.transcript_summary()
+if ts:
+    with ts_slot:
+        st.markdown(f"### {ts.transcript}:{ts.hgvsc} {ts.hgvsp}")
+        st.caption(ts.basis + ("" if ts.basis == "MANE Select" else
+                               ". Check the transcript against the VCEP or the lab's reference before reporting."))
 
 # ---- 2. panel context ----------------------------------------------------------------------------
 st.header("2 · Inheritance and phenotypes in this context")
@@ -284,18 +293,25 @@ if gn:
     st.markdown(f"[{gn.variant_id} in gnomAD]({gn.url})" + (f" · ClinGen allele {gn.caid}" if gn.caid else ""))
     if gn.found:
         b = gn.best
-        k1, k2, k3, k4, k5 = st.columns(5)
+        gaf, ggrp = b.grpmax_af
+        k1, k2, k3 = st.columns(3)
+        k4, k5, k6 = st.columns(3)
         k1.metric("Allele count", b.ac)
         k2.metric("Allele number", f"{b.an:,}")
         k3.metric("Homozygotes", b.homozygotes)
-        k4.metric("Allele frequency", f"{b.af:.2e}")
-        k5.metric("grpmax FAF95", f"{b.faf95_grpmax:.2e}" if b.faf95_grpmax else "n/a",
+        k4.metric("Allele frequency", cutoffs.decimal(b.af))
+        k5.metric("Groupmax AF", cutoffs.decimal(gaf) if ggrp else "n/a", ggrp or None, delta_color="off")
+        k6.metric("Groupmax FAF95", cutoffs.decimal(b.faf95_grpmax) if b.faf95_grpmax else "n/a",
                   b.faf95_grpmax_group or None, delta_color="off")
         rows = []
         for label, f in (("Exomes", gn.exome), ("Genomes", gn.genome), ("Joint", gn.joint)):
             if f:
-                rows.append({"Dataset": label, "AC": f.ac, "AN": f.an, "AF": f"{f.af:.2e}", "Hom": f.homozygotes,
-                             "grpmax FAF95": f"{f.faf95_grpmax:.2e} {f.faf95_grpmax_group}" if f.faf95_grpmax else "",
+                fg, fgg = f.grpmax_af
+                rows.append({"Dataset": label, "AC": f.ac, "AN": f.an, "AF": cutoffs.decimal(f.af),
+                             "Hom": f.homozygotes,
+                             "Groupmax AF": f"{cutoffs.decimal(fg)} {fgg}" if fgg else "",
+                             "Groupmax FAF95": f"{cutoffs.decimal(f.faf95_grpmax)} {f.faf95_grpmax_group}"
+                             if f.faf95_grpmax else "",
                              "Filters": ", ".join(f.filters) or "PASS"})
         st.dataframe(rows, hide_index=True, use_container_width=True)
         if gn.qc_flags:
@@ -303,17 +319,20 @@ if gn:
         with st.expander("By genetic ancestry group"):
             src = gn.joint or gn.exome or gn.genome
             st.dataframe([{"Group": x["id"], "AC": x["ac"], "AN": x["an"],
-                           "AF": f"{x['ac'] / x['an']:.2e}" if x["an"] else "", "Hom": x.get("homozygote_count", 0)}
+                           "AF": cutoffs.decimal(x['ac'] / x['an']) if x["an"] else "", "Hom": x.get("homozygote_count", 0)}
                           for x in src.groups], hide_index=True, use_container_width=True)
     else:
         st.success("Absent from gnomAD v4 exomes and genomes. Check coverage at this position in the browser.")
     c = gn.constraint
     if c:
         st.markdown("**Gene constraint**")
+        cut = cutoffs.for_vcep(cur.vcep)
         q1, q2, q3, q4 = st.columns(4)
-        q1.metric("pLI", f"{c.get('pli', 0):.2f}")
+        q1.markdown(cutoffs.tile_html("pLI", f"{c.get('pli', 0):.2f}", *cut.tone(c.get("pli"), cut.pli)),
+                    unsafe_allow_html=True)
         q2.metric("LOEUF", f"{c.get('oe_lof_upper', 0):.2f}")
-        q3.metric("Missense Z", f"{c.get('mis_z', 0):.2f}")
+        q3.markdown(cutoffs.tile_html("Missense Z", f"{c.get('mis_z', 0):.2f}",
+                                      *cut.tone(c.get("mis_z"), cut.mis_z)), unsafe_allow_html=True)
         q4.metric("Missense o/e", f"{c.get('oe_mis', 0):.2f}",
                   f"CI upper {c.get('oe_mis_upper', 0):.2f}", delta_color="off")
 
@@ -322,20 +341,21 @@ st.header("7 · Consequence and in-silico predictions")
 show_error(cur, "insilico")
 ann = cur.annotation
 if ann:
-    st.markdown(f"**{ann.transcript}**{' (MANE Select)' if ann.mane else ''}: `{ann.hgvsc}` `{ann.hgvsp}`  \n"
+    st.markdown(f"**{ann.transcript}**{' (MANE Select)' if ann.mane else ''}: `{ann.hgvsc}` "
+                f"`{predicted_p(ann.hgvsp)}`  \n"
                 f"{', '.join(ann.consequences)} · exon {ann.exon or '–'} · intron {ann.intron or '–'}")
+    cut = cutoffs.for_vcep(cur.vcep)
     i1, i2, i3, i4 = st.columns(4)
-    pp3, bp4 = acmg.revel_strength(ann.revel)
-    i1.metric("REVEL", f"{ann.revel:.3f}" if ann.revel is not None else "n/a",
-              f"PP3 {pp3}" if pp3 else f"BP4 {bp4}" if bp4 else "indeterminate", delta_color="off")
+    i1.markdown(cutoffs.tile_html("REVEL", f"{ann.revel:.3f}" if ann.revel is not None else "n/a",
+                                  *cut.revel_tone(ann.revel)), unsafe_allow_html=True)
     i2.metric("AlphaMissense", f"{ann.alphamissense:.3f}" if ann.alphamissense is not None else "n/a",
               ann.alphamissense_class or None, delta_color="off")
-    i3.metric("SpliceAI max Δ", f"{ann.spliceai_max:.2f}" if ann.spliceai_max is not None else "n/a",
-              "≥0.20 splice impact" if (ann.spliceai_max or 0) >= 0.2 else "≤0.10 no impact"
-              if (ann.spliceai_max or 0) <= 0.1 else "indeterminate", delta_color="off")
+    i3.markdown(cutoffs.tile_html("SpliceAI max Δ", f"{ann.spliceai_max:.2f}" if ann.spliceai_max is not None
+                                  else "n/a", *cut.spliceai_tone(ann.spliceai_max)), unsafe_allow_html=True)
     i4.metric("CADD phred", ann.cadd_phred if ann.cadd_phred is not None else "n/a")
-    st.caption(f"SpliceAI detail: {ann.spliceai_summary}. REVEL thresholds from Pejaver et al. 2022 "
-               "(PMID 36413997); SpliceAI from Walker et al. 2023 (PMID 37536282).")
+    st.caption(f"SpliceAI detail: {ann.spliceai_summary}. Red: the value meets a pathogenic cut-off; green: a "
+               "benign one; amber: a caution; grey: no cut-off met. Cut-offs are the lab defaults unless the "
+               "VCEP gives its own.")
 
 # ---- 8. protein ----------------------------------------------------------------------------------
 st.header("8 · Protein function and domains")

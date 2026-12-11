@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -31,6 +32,33 @@ def _words(text: str) -> set[str]:
     return out
 
 
+_CLINVAR_NAME = re.compile(r"^(?P<tx>N[MR]_\d+(?:\.\d+)?)(?:\([^)]*\))?:(?P<c>[cn]\.[^\s(]+)(?:\s*\((?P<p>p\.[^)]+)\))?")
+
+
+def _after_colon(h: str) -> str:
+    return h.split(":", 1)[1] if ":" in h else h
+
+
+def _predicted(hgvsp: str) -> str:
+    """p.Arg614Cys -> p.(Arg614Cys): a protein change predicted from DNA is written in brackets (HGVS)."""
+    p = _after_colon(hgvsp or "")
+    if not p.startswith("p.") or p.startswith("p.(") or p in ("p.?", "p.="):
+        return p
+    return f"p.({p[2:]})"
+
+
+@dataclass
+class TranscriptSummary:
+    transcript: str
+    hgvsc: str
+    hgvsp: str          # predicted, e.g. p.(Arg614Cys)
+    basis: str          # MANE Select / ClinVar transcript / VEP transcript
+
+    @property
+    def line(self) -> str:
+        return f"{self.transcript}:{self.hgvsc}" + (f" {self.hgvsp}" if self.hgvsp else "")
+
+
 @dataclass
 class Curation:
     gene: str
@@ -53,6 +81,23 @@ class Curation:
     literature: list[literature.LiteratureItem] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)
     notes: dict[str, str] = field(default_factory=dict)   # e.g. "a backup source was used"
+
+    # ---- the variant on its reference transcript ---------------------------------------------
+    def transcript_summary(self) -> "TranscriptSummary | None":
+        """MANE Select transcript with its c. and predicted p.; without MANE, ClinVar's transcript for the variant."""
+        ann = self.annotation
+        if ann and ann.mane and ann.hgvsc:
+            return TranscriptSummary(ann.transcript, _after_colon(ann.hgvsc), _predicted(ann.hgvsp), "MANE Select")
+        for r in self.clinvar:
+            m = _CLINVAR_NAME.match(r.title or "")
+            if m:
+                return TranscriptSummary(m["tx"], m["c"], _predicted(m["p"] or (ann.hgvsp if ann and
+                                         ann.transcript.split(".")[0] == m["tx"].split(".")[0] else "")),
+                                         "ClinVar transcript (no MANE Select)")
+        if ann and ann.hgvsc:
+            return TranscriptSummary(ann.transcript, _after_colon(ann.hgvsc), _predicted(ann.hgvsp),
+                                     "Ensembl VEP transcript (no MANE Select or ClinVar record)")
+        return None
 
     # ---- helpers -----------------------------------------------------------------------------
     def _run(self, step: str, fn: Callable[[], Any]) -> Any:

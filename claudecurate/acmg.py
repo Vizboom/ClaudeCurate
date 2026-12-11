@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 
 from .curation import Curation
 from .sources.cspec import VCEPSpec
-from .sources.insilico import REVEL_BP4, REVEL_PP3, SPLICEAI_BP4, SPLICEAI_PP3, revel_strength
+from . import cutoffs as cutoffs_mod
+from .sources.insilico import REVEL_BP4, REVEL_PP3, SPLICEAI_BP4, revel_strength
 
 MET, CONSIDER, NOT_MET, NA = "met", "consider", "not met", "not applicable"
 
@@ -148,15 +149,6 @@ def _ranges(text: str) -> list[tuple[int, int]]:
     return out
 
 
-def _revel_cut(text: str, direction: str) -> float | None:
-    """A REVEL threshold quoted in a VCEP's PP3/BP4 text (e.g. 'REVEL score ≥0.85')."""
-    if "REVEL" not in (text or "").upper():
-        return None
-    ops = r"(?:≥|>=|>|of|above|greater than)" if direction == "P" else r"(?:≤|<=|<|below|less than)"
-    m = re.search(r"REVEL[^.|]{0,60}?" + ops + r"\s*(0?\.\d+)", text, re.I)
-    return float(m.group(1)) if m else None
-
-
 def _excluded_from_frequency(vcep: VCEPSpec | None, hgvsc: str) -> bool:
     if not (vcep and hgvsc and ":" in hgvsc):
         return False
@@ -236,7 +228,7 @@ def _population(cur, vcep, moi, recessive_only, bs1_ad, bs1_ar, pm2_ar_max) -> l
         return [Criterion("PM2", "Supporting", CONSIDER, "gnomAD could not be queried; check frequency manually.")]
     f = g.best
     faf = f.faf95_grpmax if f else None
-    faf_txt = f"{faf:.3g} ({f.faf95_grpmax_group})" if faf else "not calculable"
+    faf_txt = f"{cutoffs_mod.decimal(faf)} ({f.faf95_grpmax_group})" if faf else "not calculable"
     gaf, ggrp = f.grpmax_af if f else (0.0, None)
     thresholds = vcep.frequency_thresholds() if vcep else {}
     excluded = _excluded_from_frequency(vcep, ann.hgvsc if ann else "")
@@ -249,10 +241,10 @@ def _population(cur, vcep, moi, recessive_only, bs1_ad, bs1_ar, pm2_ar_max) -> l
     src = f"{vcep.svi_id} threshold" if "BA1" in thresholds else "SVI default 5%"
     if g.found and freq_for_rules is not None and freq_for_rules > ba1 and not excluded:
         out.append(Criterion("BA1", "Stand Alone", MET,
-                             f"gnomAD grpmax FAF {faf_txt} exceeds BA1 ({src}: {ba1:g}).{qc_note}",
+                             f"gnomAD grpmax FAF {faf_txt} exceeds BA1 ({src}: {cutoffs_mod.decimal(ba1)}).{qc_note}",
                              [g.url, REF["BA1"]]))
     else:
-        why = "listed by the VCEP as a BA1/BS1 exclusion variant" if excluded else f"grpmax FAF {faf_txt} ≤ {ba1:g} ({src})"
+        why = "listed by the VCEP as a BA1/BS1 exclusion variant" if excluded else f"grpmax FAF {faf_txt} ≤ {cutoffs_mod.decimal(ba1)} ({src})"
         out.append(Criterion("BA1", "Stand Alone", NOT_MET, f"Not met: {why}.", [g.url]))
 
     # BS1
@@ -260,16 +252,16 @@ def _population(cur, vcep, moi, recessive_only, bs1_ad, bs1_ar, pm2_ar_max) -> l
         bs1, src = thresholds["BS1"], f"{vcep.svi_id} threshold"
         status = MET if (g.found and freq_for_rules and freq_for_rules > bs1 and not excluded) else NOT_MET
         out.append(Criterion("BS1", "Strong", status,
-                             f"grpmax FAF {faf_txt} vs BS1 {bs1:g} ({src}).{qc_note}", [g.url]))
+                             f"grpmax FAF {faf_txt} vs BS1 {cutoffs_mod.decimal(bs1)} ({src}).{qc_note}", [g.url]))
     else:
         bs1 = bs1_ar if recessive_only else bs1_ad
         if g.found and freq_for_rules and freq_for_rules > bs1:
             out.append(Criterion("BS1", "Strong", CONSIDER,
-                                 f"grpmax FAF {faf_txt} is above the generic screening value {bs1:g}. BS1 needs a "
+                                 f"grpmax FAF {faf_txt} is above the generic screening value {cutoffs_mod.decimal(bs1)}. BS1 needs a "
                                  "disease-specific maximum credible allele frequency (prevalence, penetrance, "
                                  "allelic heterogeneity).", [g.url, REF["FREQ"]]))
         else:
-            out.append(Criterion("BS1", "Strong", NOT_MET, f"grpmax FAF {faf_txt} below screening value {bs1:g}.",
+            out.append(Criterion("BS1", "Strong", NOT_MET, f"grpmax FAF {faf_txt} below screening value {cutoffs_mod.decimal(bs1)}.",
                                  [g.url]))
 
     # PM2 (Supporting per SVI)
@@ -282,14 +274,14 @@ def _population(cur, vcep, moi, recessive_only, bs1_ad, bs1_ar, pm2_ar_max) -> l
         why += " Confirm adequate coverage at this position in the gnomAD browser."
     elif "PM2" in thresholds:
         status = MET if (freq_for_rules or 0) <= thresholds["PM2"] else NOT_MET
-        why = f"grpmax FAF {faf_txt} vs VCEP PM2 threshold {thresholds['PM2']:g}."
+        why = f"grpmax FAF {faf_txt} vs VCEP PM2 threshold {cutoffs_mod.decimal(thresholds['PM2'])}."
     elif allow_one and ac <= 1:
         status, why = MET, f"Allele count {ac} in gnomAD; the VCEP allows one allele."
     elif recessive_only and gaf <= pm2_ar_max and f.homozygotes == 0:
-        status, why = MET, (f"Recessive context: grpmax AF {gaf:.3g} ({ggrp}) ≤ {pm2_ar_max:g} with no "
+        status, why = MET, (f"Recessive context: grpmax AF {cutoffs_mod.decimal(gaf)} ({ggrp}) ≤ {cutoffs_mod.decimal(pm2_ar_max)} with no "
                             "homozygotes.")
     else:
-        status, why = NOT_MET, (f"Present in gnomAD (AC {ac}, AN {f.an}, grpmax AF {gaf:.3g} {ggrp or ''}, "
+        status, why = NOT_MET, (f"Present in gnomAD (AC {ac}, AN {f.an}, grpmax AF {cutoffs_mod.decimal(gaf)} {ggrp or ''}, "
                                 f"homozygotes {f.homozygotes}).")
     out.append(Criterion("PM2", pm2_strength, status, why + qc_note, [g.url, REF["PM2"]]))
 
@@ -312,7 +304,8 @@ def _computational(cur, vcep) -> list[Criterion]:
     if not ann:
         return [Criterion("PP3", "Supporting", CONSIDER, "No VEP annotation available.")]
     out = []
-    pp3_txt, bp4_txt = _vcep_text(vcep, "PP3"), _vcep_text(vcep, "BP4")
+    cut = cutoffs_mod.for_vcep(vcep)
+    sp_cut = cut.spliceai.value
     sp = ann.spliceai_max
     sp_txt = f"SpliceAI max Δ {sp:.2f}" if sp is not None else "SpliceAI unavailable"
     am_txt = (f"AlphaMissense {ann.alphamissense:.3f} ({ann.alphamissense_class})"
@@ -320,8 +313,9 @@ def _computational(cur, vcep) -> list[Criterion]:
     refs = [REF["REVEL"], REF["SPLICE"]]
 
     if ann.is_missense:
-        v_pp3 = _revel_cut(pp3_txt, "P")
-        v_bp4 = _revel_cut(bp4_txt, "B")
+        # one parser for VCEP numbers, shared with the colour tiles (cutoffs.for_vcep)
+        v_pp3 = cut.revel.value if cut.revel.source != "lab default" else None
+        v_bp4 = cut.revel_bp4.value if cut.revel_bp4.source != "lab default" else None
         if v_pp3 is not None or v_bp4 is not None:
             p_str = (_vcep_strengths(vcep, "PP3") or ["Supporting"])[0]
             b_str = (_vcep_strengths(vcep, "BP4") or ["Supporting"])[0]
@@ -330,14 +324,17 @@ def _computational(cur, vcep) -> list[Criterion]:
             basis = f"VCEP REVEL cut-offs (PP3 ≥{v_pp3}, BP4 ≤{v_bp4})"
         else:
             pp3, bp4 = revel_strength(ann.revel)
+            if pp3 is None and ann.revel is not None and ann.revel >= cut.revel.value:
+                pp3 = "Supporting"
             pp3 = _strength_allowed(vcep, "PP3", pp3) if pp3 else None
             bp4 = _strength_allowed(vcep, "BP4", bp4) if bp4 else None
-            basis = ("calibrated REVEL thresholds (PP3 " + ", ".join(f"≥{c} {s}" for c, s in REVEL_PP3) +
+            tiers = [(c, s) for c, s in REVEL_PP3 if s != "Supporting"] + [(cut.revel.value, "Supporting")]
+            basis = ("REVEL thresholds (PP3 " + ", ".join(f"≥{c:g} {s}" for c, s in tiers) +
                      "; BP4 " + ", ".join(f"≤{c} {s}" for c, s in REVEL_BP4) + ")")
         revel_txt = f"REVEL {ann.revel:.3f}" if ann.revel is not None else "REVEL n/a"
-        if sp is not None and sp >= SPLICEAI_PP3 and not pp3:
+        if sp is not None and sp >= sp_cut and not pp3:
             pp3 = "Supporting"
-            basis += f"; splicing impact predicted ({sp_txt} ≥ {SPLICEAI_PP3})"
+            basis += f"; splicing impact predicted ({sp_txt} ≥ {sp_cut})"
         if bp4 and sp is not None and sp > SPLICEAI_BP4:
             bp4 = None
             basis += f"; BP4 withheld because {sp_txt} > {SPLICEAI_BP4}"
@@ -345,7 +342,7 @@ def _computational(cur, vcep) -> list[Criterion]:
         out.append(Criterion("PP3", pp3 or "Supporting", MET if pp3 else NOT_MET, detail, refs))
         out.append(Criterion("BP4", bp4 or "Supporting", MET if bp4 else NOT_MET, detail, refs))
         if ann.alphamissense_class and ann.revel is not None:
-            concord = ("likely_pathogenic" in ann.alphamissense_class) == (ann.revel >= 0.644)
+            concord = ("likely_pathogenic" in ann.alphamissense_class) == (ann.revel >= cut.revel.value)
             if not concord and (pp3 or bp4):
                 out[-2 if pp3 else -1].reasoning += " Note: AlphaMissense disagrees with REVEL; weigh with care."
     else:
@@ -357,8 +354,8 @@ def _computational(cur, vcep) -> list[Criterion]:
         if ann.is_null:
             out.append(Criterion("PP3", "Supporting", NA,
                                  "PP3 is not combined with PVS1 for a predicted null variant.", refs))
-        elif sp is not None and sp >= SPLICEAI_PP3:
-            out.append(Criterion("PP3", "Supporting", MET, f"{sp_txt} ≥ {SPLICEAI_PP3}: splicing impact predicted.",
+        elif sp is not None and sp >= sp_cut:
+            out.append(Criterion("PP3", "Supporting", MET, f"{sp_txt} ≥ {sp_cut}: splicing impact predicted.",
                                  refs))
         elif sp is not None and sp <= SPLICEAI_BP4 and (is_syn or is_intronic):
             out.append(Criterion("BP4", "Supporting", MET, f"{sp_txt} ≤ {SPLICEAI_BP4}: no splicing impact predicted.",
@@ -381,6 +378,8 @@ def _null_and_inframe(cur, vcep) -> list[Criterion]:
     g = cur.gnomad
     cons = set(ann.consequences)
     loeuf = (g.constraint or {}).get("oe_lof_upper") if g else None
+    pli = (g.constraint or {}).get("pli") if g else None
+    pli_cut = cutoffs_mod.for_vcep(vcep).pli
     mop = (cur.panel.entry.mode_of_pathogenicity if cur.panel else "") or ""
     lof_mech = []
     if loeuf is not None:
@@ -421,6 +420,10 @@ def _null_and_inframe(cur, vcep) -> list[Criterion]:
         elif gof:
             status = CONSIDER
             why += " PanelApp records a non-LoF mechanism for this context; PVS1 may not apply."
+        elif pli_cut.passes(pli):
+            status = CONSIDER
+            why += (f" gnomAD pLI {pli:.2f} is ≤{pli_cut.value:g} ({pli_cut.source}): the gene tolerates loss of "
+                    "function, so confirm LoF is an established disease mechanism before applying PVS1.")
         elif cur.inheritance == {"AD"} and (loeuf is None or loeuf >= 0.6):
             why += (" LoF intolerance is not evident from gnomAD; confirm loss of function is an established "
                     "mechanism (e.g. ClinGen haploinsufficiency score) before applying.")
@@ -523,9 +526,11 @@ def _protein(cur, vcep) -> list[Criterion]:
     mis_z = (g.constraint or {}).get("mis_z") if g else None
     if mis_z is not None:
         pp2_ok = bool(_vcep_strengths(vcep, "PP2")) if vcep else True
-        if mis_z >= 3.09 and pp2_ok:
+        zc = cutoffs_mod.for_vcep(vcep).mis_z
+        if zc.passes(mis_z) and pp2_ok:
             out.append(Criterion("PP2", "Supporting", CONSIDER,
-                                 f"gnomAD missense Z = {mis_z:.2f} (≥3.09, missense-constrained). PP2 also needs a low "
+                                 f"gnomAD missense Z = {mis_z:.2f} (>{zc.value:g}, {zc.source}: missense-constrained). "
+                                 "PP2 also needs a low "
                                  "rate of benign missense variation in the gene; check the VCEP or ClinVar.",
                                  [g.url] if g else []))
     return out

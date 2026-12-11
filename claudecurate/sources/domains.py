@@ -136,7 +136,7 @@ class DomainAnalysis:
             lines.append(f"Residue {pos} is not inside an annotated domain; the nearest is {self.nearest.label} "
                          f"{self.nearest.span}, {self.nearest.distance} residues away.")
         else:
-            lines.append(f"No domains are annotated for this protein.")
+            lines.append("No domains are annotated for this protein.")
         m = self.missense
         if m:
             total_plp = sum(1 for v in m.variants if v[2] == "P/LP")

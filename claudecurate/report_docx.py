@@ -17,6 +17,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
+from . import cutoffs
 from .acmg import Assessment
 from .curation import Curation
 
@@ -116,12 +117,23 @@ def _table(doc, headers: list[str], rows: list[list], widths_cm: list[float] | N
     return t
 
 
+def _colour_rows(table, tones: list[str]):
+    """Shade the value cell of each body row by what it means against its cut-off (grey rows stay white)."""
+    for row, tone in zip(table.rows[1:], tones):
+        if tone != cutoffs.NEUTRAL:
+            _shade(row.cells[1], cutoffs.HEX[tone])
+
+
 def _kv(doc, label: str, value: str):
     p = doc.add_paragraph()
     p.paragraph_format.space_after = Pt(2)
     p.add_run(f"{label}: ").bold = True
     p.add_run(value or "-")
     return p
+
+
+def _2dp(x) -> str:
+    return "n/a" if x is None else f"{x:.2f}"
 
 
 def _fmt(x, digits=3) -> str:
@@ -185,8 +197,11 @@ def build(cur: Curation, a: Assessment | None = None, narrative: str | None = No
     title = doc.add_heading(f"Variant curation: {cur.gene}", level=0)
     title.alignment = WD_ALIGN_PARAGRAPH.LEFT
     sub = doc.add_paragraph()
+    ts = cur.transcript_summary()
+    if ts:
+        sub.add_run(ts.line).bold = True
+        sub.add_run(f"  ({ts.basis})")
     if ann:
-        sub.add_run(f"{ann.hgvsc}  {ann.hgvsp}").bold = True
         sub.add_run(f"\n{', '.join(ann.consequences)}")
     if v:
         sub.add_run(f"\n{v.label}" + (f" (lifted from {v.lifted_from})" if v.lifted_from else ""))
@@ -205,6 +220,8 @@ def build(cur: Curation, a: Assessment | None = None, narrative: str | None = No
     # Summary box first: what most readers want
     if a:
         doc.add_heading("Summary", level=1)
+        if ts:
+            _kv(doc, "Variant", f"{ts.line} ({ts.basis})")
         _kv(doc, "Provisional classification", f"{a.classification} ({a.points} points)")
         _kv(doc, "Criteria applied", a.summary_codes)
         review = [c.label for c in a.criteria if c.status == "consider"]
@@ -362,17 +379,26 @@ def _gnomad(doc, cur):
         rows = []
         for label, f in (("Exomes", gn.exome), ("Genomes", gn.genome), ("Joint", gn.joint)):
             if f:
-                rows.append([label, f.ac, f"{f.an:,}", _fmt(f.af), f.homozygotes,
-                             f"{_fmt(f.faf95_grpmax)} {f.faf95_grpmax_group or ''}", ", ".join(f.filters) or "PASS"])
-        _table(doc, ["Dataset", "AC", "AN", "AF", "Homozygotes", "grpmax FAF95", "Filters"], rows)
+                fg, fgg = f.grpmax_af
+                rows.append([label, f.ac, f"{f.an:,}", cutoffs.decimal(f.af), f.homozygotes,
+                             f"{cutoffs.decimal(fg)} {fgg}" if fgg else "-",
+                             f"{cutoffs.decimal(f.faf95_grpmax)} {f.faf95_grpmax_group or ''}" if f.faf95_grpmax else "-",
+                             ", ".join(f.filters) or "PASS"])
+        _table(doc, ["Dataset", "AC", "AN", "AF", "Homozygotes", "Groupmax AF", "Groupmax FAF95", "Filters"], rows)
         _kv(doc, "QC flags", ", ".join(gn.qc_flags) or "none")
     else:
         doc.add_paragraph("Absent from gnomAD v4 exomes and genomes.")
     c = gn.constraint
     if c:
-        _kv(doc, "Gene constraint", f"pLI {_fmt(c.get('pli'))}; LOEUF {_fmt(c.get('oe_lof_upper'))}; "
-                                    f"missense Z {_fmt(c.get('mis_z'))}; missense o/e {_fmt(c.get('oe_mis'))} "
-                                    f"(upper {_fmt(c.get('oe_mis_upper'))})")
+        cut = cutoffs.for_vcep(cur.vcep)
+        doc.add_paragraph().add_run("Gene constraint").bold = True
+        tones = [cut.tone(c.get("pli"), cut.pli), (cutoffs.NEUTRAL, ""), cut.tone(c.get("mis_z"), cut.mis_z),
+                 (cutoffs.NEUTRAL, f"upper {_2dp(c.get('oe_mis_upper'))}")]
+        t = _table(doc, ["Metric", "Value", "Cut-off"], [
+            ["pLI", _2dp(c.get("pli")), tones[0][1]], ["LOEUF", _2dp(c.get("oe_lof_upper")), ""],
+            ["Missense Z", _2dp(c.get("mis_z")), tones[2][1]], ["Missense o/e", _2dp(c.get("oe_mis")), tones[3][1]],
+        ], [3.5, 2.5, 11.5])
+        _colour_rows(t, [x[0] for x in tones])
 
 
 def _insilico(doc, cur):
@@ -383,13 +409,18 @@ def _insilico(doc, cur):
         return
     doc.add_paragraph(f"{ann.transcript}{' (MANE Select)' if ann.mane else ''}: {ann.hgvsc} {ann.hgvsp}; "
                       f"{', '.join(ann.consequences)}; exon {ann.exon or '-'}, intron {ann.intron or '-'}")
-    _table(doc, ["Predictor", "Score", "Note"], [
-        ["REVEL", _fmt(ann.revel), "PP3 ≥0.644 / BP4 ≤0.290 (Pejaver 2022, PMID 36413997)"],
+    cut = cutoffs.for_vcep(cur.vcep)
+    rt, st_ = cut.revel_tone(ann.revel), cut.spliceai_tone(ann.spliceai_max)
+    t = _table(doc, ["Predictor", "Score", "Cut-off / note"], [
+        ["REVEL", _fmt(ann.revel), rt[1]],
         ["AlphaMissense", _fmt(ann.alphamissense), ann.alphamissense_class or ""],
-        ["SpliceAI (max Δ)", _fmt(ann.spliceai_max), ann.spliceai_summary],
+        ["SpliceAI (max Δ)", _fmt(ann.spliceai_max), f"{st_[1]}. {ann.spliceai_summary}"],
         ["CADD phred", _fmt(ann.cadd_phred), ""],
         ["BayesDel addAF", _fmt(ann.bayesdel), ""],
     ], [3.5, 2.5, 11.5])
+    _colour_rows(t, [rt[0], cutoffs.NEUTRAL, st_[0], cutoffs.NEUTRAL, cutoffs.NEUTRAL])
+    doc.add_paragraph("Shading: red meets a pathogenic cut-off, green a benign one, amber a caution. Cut-offs are "
+                      "the lab defaults unless the VCEP gives its own.").runs[0].italic = True
 
 
 def _protein(doc, cur):
