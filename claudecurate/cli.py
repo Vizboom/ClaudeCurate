@@ -9,7 +9,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import acmg, report
+from . import acmg, report, report_docx
+from .config import ENABLE_HGMD_MASTERMIND
 from .curation import Curation
 
 
@@ -21,12 +22,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--assembly", default="GRCh38", choices=["GRCh38", "GRCh37"])
     ap.add_argument("--panel", help="PanelApp Australia panel name or id (default: list panels and exit)")
     ap.add_argument("--vcep", help="CSpec SVI id to use (e.g. GN012); default picks the best match")
-    ap.add_argument("--hgmd", help="File with pasted HGMD rows (accession, class, PMIDs)")
-    ap.add_argument("--mastermind-token", help="Mastermind API token")
-    ap.add_argument("--mastermind-file", help="File with a pasted Mastermind export / PMID list")
+    if ENABLE_HGMD_MASTERMIND:
+        ap.add_argument("--hgmd", help="File with pasted HGMD rows (accession, class, PMIDs)")
+        ap.add_argument("--mastermind-token", help="Mastermind API token")
+        ap.add_argument("--mastermind-file", help="File with a pasted Mastermind export / PMID list")
     ap.add_argument("--claude", action="store_true", help="Add a Claude-written summary (needs Anthropic credentials)")
-    ap.add_argument("-o", "--output", help="Write the Markdown report here (default: stdout)")
+    ap.add_argument("-o", "--output",
+                    help="Report file: .docx for Word (recommended) or .md for Markdown")
     args = ap.parse_args(argv)
+    if args.panel and not args.output:
+        ap.error("-o/--output is required (e.g. -o report.docx)")
 
     cur = Curation(gene=args.gene.upper())
     cur.set_variant(args.variant, args.assembly)
@@ -62,22 +67,24 @@ def main(argv: list[str] | None = None) -> int:
     step("VEP in silico", cur.step_insilico)
     step("UniProt / PubMed", cur.step_protein)
     step("ClinVar / LOVD", cur.step_databases)
-    step("Literature", cur.step_literature,
-         hgmd_text=Path(args.hgmd).read_text() if args.hgmd else "",
-         mastermind_token=args.mastermind_token or "",
-         mastermind_text=Path(args.mastermind_file).read_text() if args.mastermind_file else "")
+    lit = {}
+    if ENABLE_HGMD_MASTERMIND:
+        lit = dict(hgmd_text=Path(args.hgmd).read_text() if args.hgmd else "",
+                   mastermind_token=args.mastermind_token or "",
+                   mastermind_text=Path(args.mastermind_file).read_text() if args.mastermind_file else "")
+    step("Literature", cur.step_literature, **lit)
     assessment = acmg.assess(cur)
     text = None
     if args.claude:
         from . import llm
         print("… Claude summary", file=sys.stderr)
         text = llm.narrative(cur, assessment)
-    md = report.render(cur, assessment, text)
-    if args.output:
-        Path(args.output).write_text(md)
-        print(f"Report written to {args.output}", file=sys.stderr)
+    out = Path(args.output)
+    if out.suffix.lower() == ".md":
+        out.write_text(report.render(cur, assessment, text))
     else:
-        print(md)
+        out.write_bytes(report_docx.build(cur, assessment, text))
+    print(f"Report written to {out}", file=sys.stderr)
     print(f"\nProvisional: {assessment.classification} ({assessment.points} pts): {assessment.summary_codes}",
           file=sys.stderr)
     return 0

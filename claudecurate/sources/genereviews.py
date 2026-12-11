@@ -59,7 +59,7 @@ def _linked_chapters(symbol: str) -> set[str]:
 
 
 def _nbk_for(pmid: str) -> str:
-    d = get_json(f"{EUTILS}/esummary.fcgi", {"db": "pubmed", "id": pmid, "retmode": "json"}, ttl=30 * 86400)
+    d = get_json(f"{EUTILS}/esummary.fcgi", {"db": "pubmed", "id": pmid, "retmode": "json"})
     rec = d.get("result", {}).get(pmid, {})
     for aid in rec.get("articleids", []):
         if aid.get("idtype") in ("bookaccession",) or str(aid.get("value", "")).startswith("NBK"):

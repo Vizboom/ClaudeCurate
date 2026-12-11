@@ -21,8 +21,8 @@ where one exists, and suggests criteria with the reasoning and references behind
 | 7 | REVEL, AlphaMissense, SpliceAI (plus CADD, BayesDel), MANE Select HGVS | [Ensembl VEP REST](https://rest.ensembl.org) |
 | 8 | Protein function, domains at the residue, disease variants at/near the residue, literature | UniProt, DECIPHER links, PubMed |
 | 9 | Submissions grouped by classification (submitter, date, condition, affected status, codes, PMIDs); same-codon variants for PS1/PM5 | ClinVar, LOVD (Global Variome shared) |
-| 10 | Your HGMD / Mastermind input; every PMID collected so far categorised (functional, case, segregation, de novo…) | Curator input, Mastermind API, PubMed |
-| 11 | Suggested criteria with reasoning and references; provisional classification (Bayesian points); optional Claude-written summary | Rule engine + VCEP specification + Claude |
+| 10 | Every PMID collected so far categorised (functional, case, segregation, de novo…) | PubMed |
+| 11 | Suggested criteria with reasoning and references; provisional classification (Bayesian points); optional Claude-written summary; **Word report** | Rule engine + VCEP specification + Claude |
 
 ## Running it
 
@@ -47,11 +47,12 @@ claudecurate RYR1 19-38457545-C-T
 ```
 
 ```bash
-claudecurate RYR1 19-38457545-C-T --panel "Malignant Hyperthermia Susceptibility" --hgmd hgmd.txt -o report.md
+claudecurate RYR1 19-38457545-C-T --panel "Malignant Hyperthermia Susceptibility" -o report.docx
 ```
 
-Without `--panel` it lists the gene's panels and stops, so the context is always an explicit choice. Other options:
-`--assembly GRCh37`, `--vcep GN012`, `--mastermind-token`, `--mastermind-file`, `--claude`.
+Without `--panel` it lists the gene's panels and stops, so the context is always an explicit choice. With a panel,
+`-o` is required: a `.docx` path writes the Word report, a `.md` path writes Markdown. Nothing else is written.
+Other options: `--assembly GRCh37`, `--vcep GN012`, `--claude`.
 
 ### Optional settings
 
@@ -59,8 +60,63 @@ Without `--panel` it lists the gene's panels and stops, so the context is always
 |---|---|
 | `NCBI_API_KEY` | Raises the NCBI rate limit from 3 to 10 requests/second (also settable in the app sidebar). |
 | `ant auth login` or `ANTHROPIC_API_KEY` | Enables the Claude-written curation summary in step 11. |
-| Mastermind API token | Entered in step 10; otherwise paste a Mastermind export or PMID list. |
-| `CLAUDECURATE_CACHE` | Cache directory (default `~/.cache/claudecurate`; responses are cached for 1 to 30 days). |
+| `CLAUDECURATE_AUTH=off` | Skips sign-in (local use only). |
+| `CLAUDECURATE_ENABLE_HGMD_MASTERMIND=1` | Turns the dormant HGMD / Mastermind input back on (see below). |
+
+## Privacy: a Word report, then nothing kept
+
+The app keeps no record of what was curated.
+
+* **Output is a Word document.** The *Download Word report and erase this curation* button hands you the
+  `.docx` and wipes the gene, variant, panel choice and all gathered evidence from the session in the same click.
+  *Clear curation* in the sidebar wipes without downloading. The file is always called
+  `variant_curation_report.docx`, so your downloads list doesn't name the variant, and its author and editor
+  fields are blank.
+* **No disk cache and no logs.** Responses are held in memory only for the length of the curation. The only
+  thing shared between sessions is two public, non-query-specific lists: ClinGen's validity list and CSpec's
+  rule-set list. Request logging from the HTTP libraries is silenced, errors name only the service (never the
+  URL), and Streamlit's own logging is set to errors only. A session left open is dropped 60 seconds after its
+  browser tab closes.
+* **What the app cannot erase:**
+  * The public services it queries see each request and may log it: PanelApp, ClinGen, NCBI, gnomAD, Ensembl,
+    UniProt, ClinVar and LOVD.
+  * The optional Claude summary sends the evidence to Anthropic, and the app warns you before it does.
+  * Your hosting provider's access logs record that someone used the app. They don't record which variant,
+    because queries travel inside the app's websocket rather than in URLs.
+  * Whatever you do with the downloaded file afterwards is up to you.
+
+## Invite-only access
+
+The website is closed by default. Visitors sign in through an identity provider using Streamlit's built-in
+OIDC login. The app then admits only email addresses on your invite list, and only if the provider has verified
+them. Anyone else is shown "not invited" and a sign-out button. If sign-in isn't configured, the app stays
+locked.
+
+1. **Create a sign-in client.** Either provider works:
+   * **Auth0 (recommended).** It can do passwordless email: people get a one-time code by email, with no
+     account or password needed.
+     1. Create a free tenant.
+     2. Add a *Regular Web Application*.
+     3. Enable *Passwordless → Email* and switch off sign-ups from other connections.
+     4. Set *Allowed Callback URLs* to `https://YOUR-APP-ADDRESS/oauth2callback`.
+   * **Google.** Create an OAuth client ID (web application) with the same redirect URI. Invitees then sign in
+     with a Google account on the invited address.
+2. **Add the secrets.**
+   1. Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml`, or paste its contents into your
+      host's secrets settings.
+   2. Fill in the client ID and secret, a random `cookie_secret`, and the invite list under `[access]`.
+   3. Never commit the real file; it is already in `.gitignore`.
+3. **Invite or remove people** by editing `allowed_emails`. You can also use `allowed_domains`, or the
+   `CLAUDECURATE_ALLOWED_EMAILS` environment variable (comma-separated).
+
+**Where to host it.**
+* Streamlit Community Cloud is free and deploys from this GitHub repository. A private repository makes the
+  app private, and its sharing settings can also restrict viewers to invited emails.
+* Any host that runs a Python web app with websockets works too, such as Render, Fly.io, Azure App Service or
+  a hospital VM. Run `streamlit run app.py` there.
+* Use HTTPS in either case.
+
+For local use only, `CLAUDECURATE_AUTH=off streamlit run app.py` skips sign-in and shows a warning.
 
 ## How the criteria are suggested
 
@@ -81,11 +137,16 @@ Without `--panel` it lists the gene's panels and stops, so the context is always
 
 ## Limits
 
-* **HGMD Professional** has no public API and its licence does not allow scraping, so its entries are pasted in.
 * **DECIPHER**'s API needs an institutional key; domains come from UniProt (which DECIPHER also uses), with
   DECIPHER links.
-* The **Mastermind API** call could not be tested from the development environment, which Cloudflare blocks. The
-  paste route works either way.
+* **HGMD / Mastermind input is switched off.** The code is still in place, with no visible effects:
+  * `literature.parse_hgmd` (paste parsing), `literature.mastermind_articles` (API or pasted export), and the
+    step 10 form and CLI options.
+  * `CLAUDECURATE_ENABLE_HGMD_MASTERMIND=1` brings back the form in step 10 and the CLI options `--hgmd`,
+    `--mastermind-token` and `--mastermind-file`.
+  * HGMD Professional has no public API and its licence forbids scraping, so its entries would be pasted in.
+  * The Mastermind API call was never tested live, because Cloudflare blocked it from the development
+    environment.
 * Literature categorisation reads titles and abstracts with keyword rules: it points you at papers, it does not
   score them.
 * SNVs and small indels on GRCh38 nuclear chromosomes; no CNV or structural-variant support.

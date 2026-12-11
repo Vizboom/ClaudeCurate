@@ -4,4 +4,4 @@ __pycache__/
 .pytest_cache/
 .venv/
 .streamlit/secrets.toml
-*.md.tmp
+*.docx

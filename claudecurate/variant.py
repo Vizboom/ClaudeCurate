@@ -72,7 +72,7 @@ def parse_variant(text: str, assembly: str = "GRCh38") -> Variant:
 
 def _lift_to_38(v: Variant) -> Variant:
     end = v.pos + len(v.ref) - 1
-    data = get_json(f"{ENSEMBL}/map/human/GRCh37/{v.chrom}:{v.pos}..{end}:1/GRCh38", ttl=30 * 86400)
+    data = get_json(f"{ENSEMBL}/map/human/GRCh37/{v.chrom}:{v.pos}..{end}:1/GRCh38")
     maps = data.get("mappings") or []
     if len(maps) != 1:
         raise SourceError(f"GRCh37 position {v.chrom}:{v.pos} did not map uniquely to GRCh38 ({len(maps)} mappings)")
@@ -86,7 +86,7 @@ def _lift_to_38(v: Variant) -> Variant:
 
 def _from_hgvs(text: str) -> Variant:
     """Resolve a transcript HGVS to genomic coordinates using VEP's VCF-string output."""
-    data = get_json(f"{ENSEMBL}/vep/human/hgvs/{text}", params={"vcf_string": 1}, ttl=30 * 86400)
+    data = get_json(f"{ENSEMBL}/vep/human/hgvs/{text}", params={"vcf_string": 1})
     if not data:
         raise SourceError(f"Ensembl could not resolve {text}")
     vcf = data[0].get("vcf_string")

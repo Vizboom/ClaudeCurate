@@ -102,7 +102,7 @@ def annotate(variant: Variant, gene: str | None = None) -> Annotation:
         # VEP region notation for indels: use the VCF-style HGVS-free endpoint via a VCF line instead.
         return _annotate_vcf(variant, gene)
     params = _params()
-    data = get_json(f"{ENSEMBL}/vep/human/region/{region}", params=params, ttl=30 * 86400, timeout=120)
+    data = get_json(f"{ENSEMBL}/vep/human/region/{region}", params=params, timeout=120)
     return _pick(data, gene)
 
 
@@ -116,7 +116,7 @@ def _params() -> dict:
 def _annotate_vcf(variant: Variant, gene: str | None) -> Annotation:
     from ..http import post_json
     line = f"{variant.chrom} {variant.pos} . {variant.ref} {variant.alt} . . ."
-    data = post_json(f"{ENSEMBL}/vep/human/region", {"variants": [line], **_params()}, ttl=30 * 86400, timeout=120)
+    data = post_json(f"{ENSEMBL}/vep/human/region", {"variants": [line], **_params()}, timeout=120)
     return _pick(data, gene)
 
 

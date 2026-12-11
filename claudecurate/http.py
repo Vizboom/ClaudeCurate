@@ -1,17 +1,18 @@
-"""Shared HTTP layer: one requests session, retries, polite rate limiting and a small disk cache.
+"""Shared HTTP layer: one requests session, retries and polite rate limiting.
 
-Every data source goes through :func:`get_json`, :func:`get_text` or :func:`post_json` so that
-repeat curations of the same gene do not hammer public services.
+Privacy: nothing about a query is written to disk or logged. The only cache is an in-memory one for
+the two bulk listings that are identical for every user and reveal nothing about what was queried
+(ClinGen's full gene-validity list and the CSpec rule-set registry), marked ``shared=True`` by callers.
+Library loggers that would print request URLs (which contain the variant) are silenced.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
+import logging
 import os
 import threading
 import time
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -19,8 +20,13 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-USER_AGENT = "ClaudeCurate/0.1 (variant curation tool; +https://github.com/Vizboom/ClaudeCurate)"
-CACHE_DIR = Path(os.environ.get("CLAUDECURATE_CACHE", Path.home() / ".cache" / "claudecurate"))
+USER_AGENT = "ClaudeCurate/0.2 (variant curation tool)"
+
+# urllib3 logs retried URLs at WARNING level; URLs carry gene and variant, so keep them out of any log.
+for _name in ("urllib3", "requests", "httpx", "httpx2", "anthropic"):
+    _lg = logging.getLogger(_name)
+    _lg.setLevel(logging.CRITICAL + 1)
+    _lg.propagate = False
 
 # Minimum seconds between requests to the same host. NCBI allows 3/s without an API key, 10/s with.
 _HOST_INTERVAL = {
@@ -30,6 +36,9 @@ _HOST_INTERVAL = {
 }
 _last_call: dict[str, float] = {}
 _lock = threading.Lock()
+
+_SHARED: dict[str, tuple[float, Any]] = {}
+_SHARED_TTL = 86400
 
 
 class SourceError(RuntimeError):
@@ -67,90 +76,60 @@ def _throttle(url: str) -> None:
         _last_call[host] = time.monotonic()
 
 
-def _cache_path(key: str) -> Path:
-    return CACHE_DIR / (hashlib.sha256(key.encode()).hexdigest() + ".json")
-
-
-def _cache_get(key: str, ttl: float | None) -> Any:
-    if not ttl:
-        return None
-    p = _cache_path(key)
-    try:
-        if time.time() - p.stat().st_mtime < ttl:
-            return json.loads(p.read_text())["v"]
-    except (OSError, ValueError, KeyError):
-        pass
+def _shared_get(key: str) -> Any:
+    hit = _SHARED.get(key)
+    if hit and time.monotonic() - hit[0] < _SHARED_TTL:
+        return hit[1]
     return None
 
 
-def _cache_put(key: str, value: Any, ttl: float | None) -> None:
-    if not ttl:
-        return
-    try:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = _cache_path(key).with_suffix(".tmp")
-        tmp.write_text(json.dumps({"v": value}))
-        tmp.replace(_cache_path(key))
-    except OSError:
-        pass  # a cache failure must never break a curation
+def _host(url: str) -> str:
+    return urlparse(url).netloc
 
 
 def _request(method: str, url: str, *, params=None, json_body=None, headers=None, timeout=60) -> requests.Response:
     _throttle(url)
     try:
-        r = SESSION.request(method, url, params=params, json=json_body, headers=headers, timeout=timeout)
+        return SESSION.request(method, url, params=params, json=json_body, headers=headers, timeout=timeout)
     except requests.RequestException as e:
-        raise SourceError(f"{urlparse(url).netloc}: {e.__class__.__name__}: {e}") from e
-    return r
+        # Report only the host and error class: the full message would contain the query URL.
+        raise SourceError(f"{_host(url)}: {e.__class__.__name__}") from None
 
 
-def get_json(url: str, params: dict | None = None, *, ttl: float | None = 86400, headers: dict | None = None,
-             timeout: float = 60, allow_404: bool = False) -> Any:
+def get_json(url: str, params: dict | None = None, *, shared: bool = False, headers: dict | None = None,
+             timeout: float = 60, allow_404: bool = False, **_ignored) -> Any:
     params = _with_ncbi_key(url, params)
-    key = "GET " + url + json.dumps(params, sort_keys=True)
-    hit = _cache_get(key, ttl)
-    if hit is not None:
+    key = url + json.dumps(params, sort_keys=True)
+    if shared and (hit := _shared_get(key)) is not None:
         return hit
-    h = {"Accept": "application/json", **(headers or {})}
-    r = _request("GET", url, params=params, headers=h, timeout=timeout)
+    r = _request("GET", url, params=params, headers={"Accept": "application/json", **(headers or {})}, timeout=timeout)
     if allow_404 and r.status_code == 404:
         return None
     if r.status_code >= 400:
-        raise SourceError(f"{urlparse(url).netloc} returned HTTP {r.status_code}: {r.text[:200]}")
+        raise SourceError(f"{_host(url)} returned HTTP {r.status_code}")
     try:
         data = r.json()
-    except ValueError as e:
-        raise SourceError(f"{urlparse(url).netloc} did not return JSON") from e
-    _cache_put(key, data, ttl)
+    except ValueError:
+        raise SourceError(f"{_host(url)} did not return JSON") from None
+    if shared:
+        _SHARED[key] = (time.monotonic(), data)
     return data
 
 
-def get_text(url: str, params: dict | None = None, *, ttl: float | None = 86400, timeout: float = 60) -> str:
+def get_text(url: str, params: dict | None = None, *, timeout: float = 60, **_ignored) -> str:
     params = _with_ncbi_key(url, params)
-    key = "GETTEXT " + url + json.dumps(params, sort_keys=True)
-    hit = _cache_get(key, ttl)
-    if hit is not None:
-        return hit
     r = _request("GET", url, params=params, timeout=timeout)
     if r.status_code >= 400:
-        raise SourceError(f"{urlparse(url).netloc} returned HTTP {r.status_code}")
-    _cache_put(key, r.text, ttl)
+        raise SourceError(f"{_host(url)} returned HTTP {r.status_code}")
     return r.text
 
 
-def post_json(url: str, body: dict, *, ttl: float | None = 86400, timeout: float = 60,
-              headers: dict | None = None) -> Any:
-    key = "POST " + url + json.dumps(body, sort_keys=True)
-    hit = _cache_get(key, ttl)
-    if hit is not None:
-        return hit
+def post_json(url: str, body: dict, *, timeout: float = 60, headers: dict | None = None, **_ignored) -> Any:
     h = {"Content-Type": "application/json", "Accept": "application/json", **(headers or {})}
     r = _request("POST", url, json_body=body, headers=h, timeout=timeout)
     if r.status_code >= 400:
-        raise SourceError(f"{urlparse(url).netloc} returned HTTP {r.status_code}: {r.text[:300]}")
-    data = r.json()
-    _cache_put(key, data, ttl)
-    return data
+        raise SourceError(f"{_host(url)} returned HTTP {r.status_code}")
+    return r.json()
 
 
 def _with_ncbi_key(url: str, params: dict | None) -> dict | None:

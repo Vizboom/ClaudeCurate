@@ -3,3 +3,16 @@ primaryColor = "#1f6f8b"
 
 [browser]
 gatherUsageStats = false
+
+[client]
+# Don't show tracebacks (which can include request details) in the browser.
+showErrorDetails = "none"
+toolbarMode = "viewer"
+
+[logger]
+level = "error"
+
+[server]
+# Session data (the curation) is dropped this many seconds after a tab disconnects.
+disconnectedSessionTTL = 60
+maxUploadSize = 1

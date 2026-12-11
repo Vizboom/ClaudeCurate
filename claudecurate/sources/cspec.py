@@ -61,7 +61,7 @@ class VCEPSpec:
 
 
 def find_vceps(symbol: str) -> list[VCEPSpec]:
-    data = get_json(f"{API}/svis", params={"detail": "high"}, ttl=86400)
+    data = get_json(f"{API}/svis", params={"detail": "high"}, shared=True)
     out = []
     for s in data.get("data", []):
         for rs in s.get("ruleSets", []):
@@ -91,7 +91,7 @@ def find_vceps(symbol: str) -> list[VCEPSpec]:
 
 
 def load_criteria(spec: VCEPSpec) -> VCEPSpec:
-    data = get_json(f"{API}/RuleSet/id/{spec.ruleset_id}", params={"detail": "high"}, ttl=86400)
+    data = get_json(f"{API}/RuleSet/id/{spec.ruleset_id}", params={"detail": "high"})
     data = data.get("data", data)
     for cc in data.get("criteriaCodes", []):
         c = CriterionSpec(code=cc.get("label", ""), description=cc.get("description", ""))

@@ -27,8 +27,9 @@ class ValidityCuration:
 
 
 def gene_validity(symbol: str, with_reports: bool = True) -> list[ValidityCuration]:
-    # The listing endpoint ignores its search parameter, so fetch it once (cached) and filter locally.
-    data = get_json(f"{BASE}/api/validity", ttl=86400, timeout=120)
+    # The listing ignores its search parameter, so fetch the whole list (identical for every user, so
+    # safe to keep in memory) and filter locally.
+    data = get_json(f"{BASE}/api/validity", shared=True, timeout=120)
     rows = [r for r in data.get("rows", []) if (r.get("symbol") or "").upper() == symbol.upper()]
     out = []
     for r in rows:
@@ -53,7 +54,7 @@ def gene_validity(symbol: str, with_reports: bool = True) -> list[ValidityCurati
 
 
 def report_summary(url: str) -> tuple[str, list[str]]:
-    page = get_text(url, ttl=7 * 86400, timeout=90)
+    page = get_text(url, timeout=90)
     text = htmlmod.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page)))
     summary = ""
     m = re.search(r"Evidence Summary:?\s*(.*?)(?:Gene Clinical Validity Standard Operating Procedures|Genetic Evidence Case-Level|$)", text)

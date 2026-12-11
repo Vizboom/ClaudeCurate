@@ -114,7 +114,7 @@ def mastermind_articles(token: str, gene: str, ann: Annotation | None) -> list[s
         raise SourceError("Mastermind search needs a protein change (missense / nonsense)")
     var = f"{ann.protein_short}{ann.alt_aa.replace('*', 'X')}"
     data = get_json("https://mastermind.genomenon.com/api/v2/articles",
-                    {"api_token": token, "gene": gene, "variant": var}, ttl=7 * 86400)
+                    {"api_token": token, "gene": gene, "variant": var})
     arts = data.get("articles") if isinstance(data, dict) else data
     return [str(a.get("pmid")) for a in arts or [] if a.get("pmid")]
 

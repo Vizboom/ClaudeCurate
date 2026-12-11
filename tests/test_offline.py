@@ -225,3 +225,40 @@ def test_prose_residue_change_detected():
     assert literature._names_residue_change(low, ann)
     assert not literature._names_residue_change("arginine 614 is conserved", ann)
     assert not literature._names_residue_change("cysteine for arginine 6140", ann)
+
+
+def test_invite_list_matching():
+    from claudecurate.auth import is_invited
+    emails, domains = {"curator@lab.org"}, {"hospital.org"}
+    assert is_invited("Curator@Lab.org ", emails, domains)
+    assert is_invited("anyone@hospital.org", emails, domains)
+    assert not is_invited("curator@lab.org.evil.com", emails, domains)
+    assert not is_invited("someone@notlab.org", emails, domains)
+    assert not is_invited(None, emails, domains)
+    assert not is_invited("", emails, domains)
+
+
+def test_word_report_builds_without_personal_metadata():
+    import io
+    from docx import Document
+    from claudecurate import report_docx
+    cur = _cur(_ann(), _gnomad(found=False))
+    cur.variant = parse_variant("19-38457545-C-T")
+    a = acmg.assess(cur)
+    data = report_docx.build(cur, a, "## Summary\n\n- **PM2** applies.")
+    doc = Document(io.BytesIO(data))
+    cp = doc.core_properties
+    assert cp.author == "" and cp.last_modified_by == "" and cp.comments == ""
+    text = "\n".join(p.text for p in doc.paragraphs)
+    assert "Variant curation" in text
+
+
+def test_hgmd_mastermind_hidden_by_default(monkeypatch):
+    import importlib
+    from claudecurate import config
+    monkeypatch.delenv("CLAUDECURATE_ENABLE_HGMD_MASTERMIND", raising=False)
+    assert importlib.reload(config).ENABLE_HGMD_MASTERMIND is False
+    monkeypatch.setenv("CLAUDECURATE_ENABLE_HGMD_MASTERMIND", "1")
+    assert importlib.reload(config).ENABLE_HGMD_MASTERMIND is True
+    monkeypatch.delenv("CLAUDECURATE_ENABLE_HGMD_MASTERMIND")
+    importlib.reload(config)

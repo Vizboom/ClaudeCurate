@@ -11,16 +11,16 @@ from ..http import get_json, get_text
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 
 
-def esearch(db: str, term: str, retmax: int = 100, ttl: float = 86400, sort: str | None = None) -> tuple[int, list[str]]:
+def esearch(db: str, term: str, retmax: int = 100, sort: str | None = None) -> tuple[int, list[str]]:
     params = {"db": db, "term": term, "retmode": "json", "retmax": retmax}
     if sort:
         params["sort"] = sort
-    d = get_json(f"{EUTILS}/esearch.fcgi", params, ttl=ttl)["esearchresult"]
+    d = get_json(f"{EUTILS}/esearch.fcgi", params)["esearchresult"]
     return int(d.get("count", 0)), d.get("idlist", [])
 
 
 def entrez_gene_id(symbol: str) -> str | None:
-    _, ids = esearch("gene", f"{symbol}[sym] AND human[orgn] AND alive[prop]", retmax=1, ttl=30 * 86400)
+    _, ids = esearch("gene", f"{symbol}[sym] AND human[orgn] AND alive[prop]", retmax=1)
     return ids[0] if ids else None
 
 
@@ -47,13 +47,13 @@ class Article:
         return f"{self.authors} ({self.year}) {self.title} {self.journal}. PMID:{self.pmid}".strip()
 
 
-def fetch_articles(pmids: list[str], ttl: float = 30 * 86400) -> dict[str, Article]:
+def fetch_articles(pmids: list[str]) -> dict[str, Article]:
     """Titles, authors, publication types and abstracts for a list of PMIDs (batched efetch)."""
     pmids = [p for p in dict.fromkeys(str(p).strip() for p in pmids) if p.isdigit()]
     out: dict[str, Article] = {}
     for i in range(0, len(pmids), 150):
         chunk = pmids[i: i + 150]
-        xml = get_text(f"{EUTILS}/efetch.fcgi", {"db": "pubmed", "id": ",".join(chunk), "retmode": "xml"}, ttl=ttl)
+        xml = get_text(f"{EUTILS}/efetch.fcgi", {"db": "pubmed", "id": ",".join(chunk), "retmode": "xml"})
         root = ET.fromstring(xml)
         for art in root.findall("PubmedArticle"):
             a = _parse_article(art)

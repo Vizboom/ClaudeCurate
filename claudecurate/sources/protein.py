@@ -41,12 +41,11 @@ class ProteinContext:
 
 def protein_context(gene: str, ann: Annotation | None, window: int = 10) -> ProteinContext:
     q = f"gene_exact:{gene} AND organism_id:9606 AND reviewed:true"
-    hits = get_json(f"{UNIPROT}/search", {"query": q, "fields": "accession", "format": "json", "size": 1},
-                    ttl=30 * 86400).get("results", [])
+    hits = get_json(f"{UNIPROT}/search", {"query": q, "fields": "accession", "format": "json", "size": 1}).get("results", [])
     if not hits:
         raise LookupError(f"No reviewed UniProt entry for {gene}")
     acc = hits[0]["primaryAccession"]
-    entry = get_json(f"{UNIPROT}/{acc}", {"format": "json"}, ttl=30 * 86400)
+    entry = get_json(f"{UNIPROT}/{acc}", {"format": "json"})
 
     function = " ".join(
         t["value"] for c in entry.get("comments", []) if c.get("commentType") == "FUNCTION" for t in c.get("texts", [])

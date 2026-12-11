@@ -43,13 +43,11 @@ def entries_for(gene: str, variant: Variant, hgvsc: str | None) -> list[LovdEntr
     rows = []
     # Search by GRCh38 genomic position, then keep exact allele matches.
     data = get_json(f"{BASE}/api/rest.php/variants/{gene.upper()}",
-                    {"search_position": f"chr{variant.chrom}:{variant.pos}", "format": "application/json"},
-                    ttl=7 * 86400, allow_404=True) or []
+                    {"search_position": f"chr{variant.chrom}:{variant.pos}", "format": "application/json"}, allow_404=True) or []
     rows += data if isinstance(data, list) else []
     if not rows and hgvsc and ":" in hgvsc:
         data = get_json(f"{BASE}/api/rest.php/variants/{gene.upper()}",
-                        {"search_Variant/DNA": hgvsc.split(":", 1)[1], "format": "application/json"},
-                        ttl=7 * 86400, allow_404=True) or []
+                        {"search_Variant/DNA": hgvsc.split(":", 1)[1], "format": "application/json"}, allow_404=True) or []
         rows += data if isinstance(data, list) else []
 
     want_g = f"chr{variant.chrom}:g.{variant.pos}{variant.ref}>{variant.alt}" if variant.is_snv else None

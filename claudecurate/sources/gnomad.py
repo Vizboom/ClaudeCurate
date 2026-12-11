@@ -110,7 +110,7 @@ def _freq(d: dict | None) -> Frequencies | None:
 
 def lookup(variant_id: str, gene: str, dataset: str = "gnomad_r4") -> GnomadResult:
     body = {"query": QUERY, "variables": {"vid": variant_id, "gene": gene.upper(), "dataset": dataset}}
-    data = post_json(API, body, ttl=7 * 86400, timeout=90)
+    data = post_json(API, body, timeout=90)
     errors = [e.get("message", "") for e in data.get("errors") or []]
     payload = data.get("data") or {}
     gene_d = payload.get("gene") or {}

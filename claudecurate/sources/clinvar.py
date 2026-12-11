@@ -73,7 +73,7 @@ def _t(e: ET.Element | None, path: str = "") -> str:
 def records_for(variant: Variant) -> list[ClinVarRecord]:
     """ClinVar records whose GRCh38 position and alleles exactly match the variant."""
     end = variant.pos + max(len(variant.ref), 1) - 1
-    _, ids = esearch("clinvar", f"{variant.chrom}[chr] AND {variant.pos}:{end}[chrpos38]", retmax=50, ttl=7 * 86400)
+    _, ids = esearch("clinvar", f"{variant.chrom}[chr] AND {variant.pos}:{end}[chrpos38]", retmax=50)
     out = []
     for vid in ids:
         rec = _vcv(vid, variant)
@@ -83,8 +83,7 @@ def records_for(variant: Variant) -> list[ClinVarRecord]:
 
 
 def _vcv(vid: str, variant: Variant) -> ClinVarRecord | None:
-    xml = get_text(f"{EUTILS}/efetch.fcgi", {"db": "clinvar", "id": vid, "rettype": "vcv", "is_variationid": "true"},
-                   ttl=7 * 86400, timeout=90)
+    xml = get_text(f"{EUTILS}/efetch.fcgi", {"db": "clinvar", "id": vid, "rettype": "vcv", "is_variationid": "true"}, timeout=90)
     root = ET.fromstring(xml)
     va = root.find(".//VariationArchive")
     if va is None:
@@ -147,10 +146,10 @@ def same_codon(gene: str, protein_short: str | None, alt_aa: str | None) -> list
     """Other ClinVar variants at the same amino-acid residue (e.g. R614) for PS1 / PM5."""
     if not protein_short:
         return []
-    _, ids = esearch("clinvar", f"{gene}[gene] AND {protein_short}[variant name]", retmax=100, ttl=7 * 86400)
+    _, ids = esearch("clinvar", f"{gene}[gene] AND {protein_short}[variant name]", retmax=100)
     if not ids:
         return []
-    d = get_json(f"{EUTILS}/esummary.fcgi", {"db": "clinvar", "id": ",".join(ids), "retmode": "json"}, ttl=7 * 86400)
+    d = get_json(f"{EUTILS}/esummary.fcgi", {"db": "clinvar", "id": ",".join(ids), "retmode": "json"})
     res = d.get("result", {})
     out = []
     for uid in res.get("uids", []):

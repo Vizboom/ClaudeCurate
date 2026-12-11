@@ -1,19 +1,30 @@
-"""ClaudeCurate: step-by-step variant curation UI.  Run with:  streamlit run app.py"""
+"""ClaudeCurate: step-by-step variant curation UI.  Run with:  streamlit run app.py
+
+Privacy: the curation lives only in this browser session's memory. Nothing about the gene, variant or
+panel choice is written to disk or logged; the Word report is built in memory, and the session is wiped
+as soon as the report is downloaded (or with "Clear curation").
+"""
 
 from __future__ import annotations
 
+import gc
 import os
 
 import streamlit as st
 
-from claudecurate import acmg, report
+from claudecurate import acmg, report_docx
+from claudecurate.auth import require_invited_user
+from claudecurate.config import ENABLE_HGMD_MASTERMIND
 from claudecurate.curation import Curation
 from claudecurate.sources.literature import HGMD_CLASSES
 
 st.set_page_config(page_title="ClaudeCurate", page_icon="🧬", layout="wide")
 
+user_email = require_invited_user()  # stops here unless the visitor is signed in and on the invite list
+
 RATING_ICON = {"Green": "🟢", "Amber": "🟠", "Red": "🔴"}
 STATUS_ICON = {"met": "✅", "consider": "🔎", "not met": "▫️", "not applicable": "–"}
+CURATION_KEYS = ("cur", "panel_done", "lit_done", "narrative")
 
 
 def pm_links(pmids) -> str:
@@ -26,34 +37,58 @@ def show_error(cur: Curation, *steps: str) -> None:
             st.error(f"{s}: {cur.errors[s]}")
 
 
+def wipe_curation() -> None:
+    """Drop every trace of the current curation from this session, including the input widgets."""
+    for k in CURATION_KEYS:
+        st.session_state.pop(k, None)
+    for k in [k for k in st.session_state if str(k).startswith("w_")]:
+        del st.session_state[k]
+    st.session_state.form_nonce = st.session_state.get("form_nonce", 0) + 1  # fresh, empty input widgets
+    st.session_state.wiped = True
+    gc.collect()
+
+
+nonce = st.session_state.setdefault("form_nonce", 0)
+
 # ---- sidebar: input ------------------------------------------------------------------------------
 with st.sidebar:
     st.title("🧬 ClaudeCurate")
     st.caption("ACMG/AMP variant curation from a gene and a genomic coordinate.")
-    with st.form("input"):
-        gene = st.text_input("Gene symbol", value="RYR1").strip().upper()
-        variant = st.text_input("Variant", value="19-38457545-C-T",
+    with st.form(f"input_{nonce}"):
+        gene = st.text_input("Gene symbol", placeholder="e.g. RYR1", key=f"w_gene_{nonce}").strip().upper()
+        variant = st.text_input("Variant", placeholder="e.g. 19-38457545-C-T", key=f"w_var_{nonce}",
                                 help="19-38457545-C-T · chr19:38457545 C>T · NM_000540.3:c.1840C>T")
-        assembly = st.radio("Coordinates", ["GRCh38", "GRCh37"], horizontal=True)
+        assembly = st.radio("Coordinates", ["GRCh38", "GRCh37"], horizontal=True, key=f"w_asm_{nonce}")
         start = st.form_submit_button("Start curation", type="primary", use_container_width=True)
+    if st.session_state.get("cur"):
+        st.button("Clear curation", on_click=wipe_curation, use_container_width=True,
+                  help="Erase this curation from the session without downloading the report")
     with st.expander("Settings"):
-        ncbi_key = st.text_input("NCBI API key (optional, faster)", type="password")
+        ncbi_key = st.text_input("NCBI API key (optional, faster)", type="password", key="w_ncbi")
         if ncbi_key:
             os.environ["NCBI_API_KEY"] = ncbi_key
-        st.caption("Responses are cached for a day in ~/.cache/claudecurate.")
+        st.caption("Nothing about your queries is stored or logged. Each curation is held only in this "
+                   "session's memory and is erased when you download the report, press Clear, or close the tab.")
+    if user_email:
+        st.caption(f"Signed in as {user_email}")
+        st.button("Sign out", on_click=st.logout)
 
 if start:
-    cur = Curation(gene=gene)
-    with st.spinner("Reading the variant and PanelApp Australia…"):
-        cur.set_variant(variant, assembly)
-        cur.step_gene()
-    st.session_state.cur = cur
-    st.session_state.pop("panel_done", None)
-    st.session_state.pop("lit_done", None)
-    st.session_state.pop("narrative", None)
+    if not gene or not variant:
+        st.sidebar.error("Enter a gene and a variant.")
+    else:
+        wipe_curation()  # never mix two curations
+        st.session_state.wiped = False
+        cur = Curation(gene=gene)
+        with st.spinner("Reading the variant and PanelApp Australia…"):
+            cur.set_variant(variant, assembly)
+            cur.step_gene()
+        st.session_state.cur = cur
 
 cur: Curation | None = st.session_state.get("cur")
 if not cur:
+    if st.session_state.get("wiped"):
+        st.success("The curation has been erased from this session.")
     st.markdown("### Enter a gene and variant to begin")
     st.markdown(
         "The curation runs in order:\n"
@@ -66,8 +101,8 @@ if not cur:
         "7. REVEL, AlphaMissense and SpliceAI\n"
         "8. Protein domains and function (UniProt, DECIPHER, PubMed)\n"
         "9. ClinVar, LOVD and same-codon variants\n"
-        "10. Your HGMD / Mastermind input, and literature categorisation\n"
-        "11. Suggested criteria with reasoning and references"
+        "10. Literature categorisation\n"
+        "11. Suggested criteria with reasoning and references, and the Word report"
     )
     st.stop()
 
@@ -324,27 +359,31 @@ if cur.lovd:
 else:
     st.info("No LOVD shared-database entries for this variant.")
 
-# ---- 10. HGMD / Mastermind -----------------------------------------------------------------------
-st.header("10 · HGMD / Mastermind and literature")
-with st.form("lit"):
-    st.markdown("HGMD Professional has no public API. Paste what you see there: one row per entry with the "
-                "accession, class and PMIDs, e.g. `CM910349  DM  Malignant hyperthermia  PMID:1774074`.")
-    hgmd_text = st.text_area("HGMD entries", height=110, key="hgmd_text")
-    c1, c2 = st.columns(2)
-    mm_token = c1.text_input("Mastermind API token (optional)", type="password")
-    mm_text = c2.text_area("…or paste a Mastermind export / PMID list", height=80, key="mm_text")
-    lit_go = st.form_submit_button("Categorise literature", type="primary")
-if lit_go:
-    with st.spinner("Fetching and categorising articles…"):
-        cur.step_literature(hgmd_text=hgmd_text, mastermind_token=mm_token, mastermind_text=mm_text)
-    st.session_state.lit_done = True
-    st.session_state.pop("narrative", None)
-show_error(cur, "mastermind", "literature")
-for h in cur.hgmd:
-    st.markdown(f"- HGMD **{h.accession}** · {h.hgmd_class} ({HGMD_CLASSES.get(h.hgmd_class, 'class not given')}) "
-                f"· {h.phenotype} · {pm_links(h.pmids)}")
-if cur.mastermind_pmids:
-    st.markdown(f"Mastermind: {len(cur.mastermind_pmids)} PMIDs")
+# ---- 10. literature ------------------------------------------------------------------------------
+if ENABLE_HGMD_MASTERMIND:
+    st.header("10 · HGMD / Mastermind and literature")
+    with st.form("lit"):
+        st.markdown("HGMD Professional has no public API. Paste what you see there: one row per entry with the "
+                    "accession, class and PMIDs, e.g. `CM910349  DM  Malignant hyperthermia  PMID:1774074`.")
+        hgmd_text = st.text_area("HGMD entries", height=110, key="w_hgmd")
+        c1, c2 = st.columns(2)
+        mm_token = c1.text_input("Mastermind API token (optional)", type="password", key="w_mm_token")
+        mm_text = c2.text_area("…or paste a Mastermind export / PMID list", height=80, key="w_mm_text")
+        lit_go = st.form_submit_button("Categorise literature", type="primary")
+    if lit_go:
+        with st.spinner("Fetching and categorising articles…"):
+            cur.step_literature(hgmd_text=hgmd_text, mastermind_token=mm_token, mastermind_text=mm_text)
+        st.session_state.lit_done = True
+        st.session_state.pop("narrative", None)
+    show_error(cur, "mastermind")
+    for h in cur.hgmd:
+        st.markdown(f"- HGMD **{h.accession}** · {h.hgmd_class} ({HGMD_CLASSES.get(h.hgmd_class, 'class not given')}) "
+                    f"· {h.phenotype} · {pm_links(h.pmids)}")
+    if cur.mastermind_pmids:
+        st.markdown(f"Mastermind: {len(cur.mastermind_pmids)} PMIDs")
+else:
+    st.header("10 · Literature")
+show_error(cur, "literature")
 items = cur.literature
 named = [i for i in items if i.mentions_variant]
 st.markdown(f"**{len(items)} articles** collected from all steps; **{len(named)}** name this variant in the title "
@@ -399,13 +438,23 @@ st.caption("✅ applied automatically · 🔎 needs curator review of the listed
 
 from claudecurate import llm  # noqa: E402  (imported late so the app runs without the SDK configured)
 
-c1, c2 = st.columns(2)
-if c1.button("Write a reasoned summary with Claude", disabled=not llm.available(),
-             help=None if llm.available() else "Set ANTHROPIC_API_KEY or run `ant auth login` to enable"):
-    with st.spinner("Claude is reviewing the evidence…"):
-        st.session_state.narrative = llm.narrative(cur, a)
-if st.session_state.get("narrative"):
-    st.markdown(st.session_state.narrative)
-c2.download_button("Download report (Markdown)", report.render(cur, a, st.session_state.get("narrative")),
-                   file_name=f"{cur.gene}_{cur.variant.gnomad_id if cur.variant else 'variant'}_curation.md",
-                   mime="text/markdown")
+st.divider()
+st.subheader("Report")
+if llm.available():
+    if st.button("Add a reasoned summary written by Claude",
+                 help="Sends the collected evidence (including the variant) to the Anthropic API."):
+        with st.spinner("Claude is reviewing the evidence…"):
+            st.session_state.narrative = llm.narrative(cur, a)
+    if st.session_state.get("narrative"):
+        st.markdown(st.session_state.narrative)
+
+docx_bytes = report_docx.build(cur, a, st.session_state.get("narrative"))
+st.download_button(
+    "Download Word report and erase this curation", docx_bytes,
+    # A generic name, so browser download history does not record the gene or variant.
+    file_name="variant_curation_report.docx",
+    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    type="primary", icon=":material/download:", on_click=wipe_curation,
+)
+st.caption("The report is built in memory. Downloading it erases the curation from this session; nothing is "
+           "kept on the server.")

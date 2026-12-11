@@ -84,10 +84,10 @@ class PanelContext:
 
 
 def gene_summary(symbol: str) -> GeneSummary:
-    data = get_json(f"{BASE}/api/v1/genes/{symbol.upper()}/", ttl=86400)
+    data = get_json(f"{BASE}/api/v1/genes/{symbol.upper()}/")
     results = data.get("results", [])
     while data.get("next"):
-        data = get_json(data["next"], ttl=86400)
+        data = get_json(data["next"])
         results += data.get("results", [])
     if not results:
         raise LookupError(f"{symbol} is not on any PanelApp Australia panel")
@@ -131,11 +131,11 @@ def gene_summary(symbol: str) -> GeneSummary:
 
 def panel_context(symbol: str, entry: PanelEntry) -> PanelContext:
     """Reviews for one gene on one panel: API evaluations merged with reviewer names and comments."""
-    page = get_text(f"{BASE}/panels/{entry.panel_id}/gene/{symbol.upper()}/", ttl=86400)
+    page = get_text(f"{BASE}/panels/{entry.panel_id}/gene/{symbol.upper()}/")
     reviews = parse_reviews(page)
     if not reviews:
         # Fall back to the API, which has the structure but no comments or names.
-        data = get_json(f"{BASE}/api/v1/panels/{entry.panel_id}/genes/{symbol.upper()}/evaluations/", ttl=86400)
+        data = get_json(f"{BASE}/api/v1/panels/{entry.panel_id}/genes/{symbol.upper()}/evaluations/")
         for ev in data.get("results", []):
             reviews.append(Review(
                 reviewer="(name not available)",
