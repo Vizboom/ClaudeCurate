@@ -26,6 +26,12 @@ st.set_page_config(page_title="ClaudeCurate", page_icon="🧬", layout="wide")
 
 user_email = require_invited_user()  # stops here unless the visitor is signed in and on the invite list
 
+try:  # a shared NCBI key raises the rate limit for everyone (NCBI limits by IP, and hosts share IPs)
+    if not os.environ.get("NCBI_API_KEY") and st.secrets.get("ncbi", {}).get("api_key"):
+        os.environ["NCBI_API_KEY"] = st.secrets["ncbi"]["api_key"]
+except Exception:
+    pass
+
 RATING_ICON = {"Green": "🟢", "Amber": "🟠", "Red": "🔴"}
 STATUS_ICON = {"met": "✅", "consider": "🔎", "not met": "▫️", "not applicable": "–"}
 CURATION_KEYS = ("cur", "panel_done", "lit_done", "narrative")
@@ -59,20 +65,33 @@ with st.sidebar:
     st.title("🧬 ClaudeCurate")
     st.caption("ACMG/AMP variant curation from a gene and a genomic coordinate.")
     with st.form(f"input_{nonce}"):
-        gene = st.text_input("Gene symbol", placeholder="e.g. RYR1", key=f"w_gene_{nonce}", autocomplete="off").strip().upper()
-        variant = st.text_input("Variant", placeholder="e.g. 19-38457545-C-T", key=f"w_var_{nonce}", autocomplete="off",
-                                help="19-38457545-C-T · chr19:38457545 C>T · NM_000540.3:c.1840C>T")
-        assembly = st.radio("Coordinates", ["GRCh38", "GRCh37"], horizontal=True, key=f"w_asm_{nonce}")
+        gene = st.text_input("Gene symbol", placeholder="e.g. RYR1", key=f"w_gene_{nonce}",
+                             autocomplete="off").strip().upper()
+        variant = st.text_input(
+            "Variant", placeholder="e.g. 19-38457545-C-T", key=f"w_var_{nonce}", autocomplete="off",
+            help="Any of: 19-38457545-C-T · chr19:38457545 C>T · NM_000540.3:c.1840C>T · "
+                 "NM_000540.3(RYR1):c.1840C>T (p.Arg614Cys) · c.1840C>T · p.Arg614Cys · R614C · rs118192172. "
+                 "Coordinates are checked against the reference genome.")
+        assembly = st.radio("Coordinates", ["GRCh38", "GRCh37"], horizontal=True, key=f"w_asm_{nonce}",
+                            help="Only matters for chromosome-position input; HGVS and rsIDs are resolved directly.")
         start = st.form_submit_button("Start curation", type="primary", use_container_width=True)
     if st.session_state.get("cur"):
         st.button("Clear curation", on_click=wipe_curation, use_container_width=True,
                   help="Erase this curation from the session without downloading the report")
     with st.expander("Settings"):
-        ncbi_key = st.text_input("NCBI API key (optional, faster)", type="password", key="w_ncbi", autocomplete="off")
+        ncbi_key = st.text_input("NCBI API key (optional, faster)", type="password", key="w_ncbi", autocomplete="off",
+                                 help="Can also be set for everyone in the app's secrets as [ncbi] api_key")
         if ncbi_key:
             os.environ["NCBI_API_KEY"] = ncbi_key
         st.caption("Nothing about your queries is stored or logged. Each curation is held only in this "
                    "session's memory and is erased when you download the report, press Clear, or close the tab.")
+        if st.button("Check connections", use_container_width=True,
+                     help="Tests every data source with a fixed public variant (CFTR p.Phe508del), never yours."):
+            from claudecurate.diagnostics import run_checks
+            with st.spinner("Testing each data source…"):
+                st.session_state.checks = run_checks()
+        for c in st.session_state.get("checks", []):
+            st.markdown(f"{'✅' if c.ok else '❌'} **{c.service}** · {c.seconds}s  \n{c.detail}")
     if user_email:
         st.caption(f"Signed in as {user_email}")
         st.button("Sign out", on_click=st.logout)
@@ -84,10 +103,16 @@ if start:
         wipe_curation()  # never mix two curations
         st.session_state.wiped = False
         cur = Curation(gene=gene)
-        with st.spinner("Reading the variant and PanelApp Australia…"):
+        with st.spinner("Reading the variant…"):
             cur.set_variant(variant, assembly)
-            cur.step_gene()
-        st.session_state.cur = cur
+        if not cur.variant:
+            # Without a variant, gnomAD, the in-silico tools and ClinVar would all come back empty.
+            st.sidebar.error(cur.errors.get("variant", "The variant could not be read."))
+            del cur
+        else:
+            with st.spinner("Reading PanelApp Australia…"):
+                cur.step_gene()
+            st.session_state.cur = cur
 
 cur: Curation | None = st.session_state.get("cur")
 if not cur:

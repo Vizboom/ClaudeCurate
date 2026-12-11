@@ -54,9 +54,18 @@ class Curation:
         try:
             self.errors.pop(step, None)
             return fn()
+        except (ValueError, LookupError, RuntimeError) as e:  # our own, readable messages
+            self.errors[step] = str(e)
+            return None
         except Exception as e:  # every source is optional; record and carry on
             self.errors[step] = f"{e.__class__.__name__}: {e}"
             return None
+
+    def _need_variant(self, step: str) -> bool:
+        if self.variant:
+            return True
+        self.errors[step] = "Skipped: the variant could not be read (see the message at the top)."
+        return False
 
     @property
     def inheritance(self) -> set[str]:
@@ -69,7 +78,7 @@ class Curation:
 
     # ---- steps -------------------------------------------------------------------------------
     def set_variant(self, text: str, assembly: str = "GRCh38") -> None:
-        self.variant = self._run("variant", lambda: parse_variant(text, assembly))
+        self.variant = self._run("variant", lambda: parse_variant(text, assembly, self.gene))
 
     def step_gene(self) -> None:
         self.gene_summary = self._run("panelapp", lambda: panelapp.gene_summary(self.gene))
@@ -125,18 +134,18 @@ class Curation:
         self.gene_reviews = self._run("genereviews", lambda: genereviews.gene_reviews(self.gene)) or []
 
     def step_gnomad(self) -> None:
-        if self.variant:
+        if self._need_variant("gnomad"):
             self.gnomad = self._run("gnomad", lambda: gnomad.lookup(self.variant.gnomad_id, self.gene))
 
     def step_insilico(self) -> None:
-        if self.variant:
+        if self._need_variant("insilico"):
             self.annotation = self._run("insilico", lambda: insilico.annotate(self.variant, self.gene))
 
     def step_protein(self) -> None:
         self.protein = self._run("protein", lambda: protein.protein_context(self.gene, self.annotation))
 
     def step_databases(self) -> None:
-        if not self.variant:
+        if not self._need_variant("clinvar"):
             return
         self.clinvar = self._run("clinvar", lambda: clinvar.records_for(self.variant)) or []
         if self.annotation and self.annotation.protein_short:

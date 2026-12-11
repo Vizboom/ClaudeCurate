@@ -30,10 +30,15 @@ for _name in ("urllib3", "requests", "httpx", "httpx2", "anthropic"):
 
 # Minimum seconds between requests to the same host. NCBI allows 3/s without an API key, 10/s with.
 _HOST_INTERVAL = {
-    "eutils.ncbi.nlm.nih.gov": 0.11 if os.environ.get("NCBI_API_KEY") else 0.35,
     "rest.ensembl.org": 0.07,
     "gnomad.broadinstitute.org": 0.2,
 }
+
+
+def _interval(host: str) -> float | None:
+    if host == "eutils.ncbi.nlm.nih.gov":
+        return 0.11 if os.environ.get("NCBI_API_KEY") else 0.35
+    return _HOST_INTERVAL.get(host)
 _last_call: dict[str, float] = {}
 _lock = threading.Lock()
 
@@ -50,6 +55,7 @@ def _session() -> requests.Session:
     retry = Retry(
         total=4,
         backoff_factor=1.0,
+        backoff_max=20,
         status_forcelist=(429, 500, 502, 503, 504),
         allowed_methods=frozenset({"GET", "POST"}),
         respect_retry_after_header=True,
@@ -66,7 +72,7 @@ SESSION = _session()
 
 def _throttle(url: str) -> None:
     host = urlparse(url).netloc
-    interval = _HOST_INTERVAL.get(host)
+    interval = _interval(host)
     if not interval:
         return
     with _lock:
@@ -87,17 +93,39 @@ def _host(url: str) -> str:
     return urlparse(url).netloc
 
 
+_PLAIN = {
+    "RetryError": "kept refusing the request (busy or rate-limited) after several retries",
+    "ConnectTimeout": "did not answer the connection in time",
+    "ReadTimeout": "took too long to reply",
+    "SSLError": "secure connection failed",
+    "ProxyError": "blocked by a network proxy",
+    "ConnectionError": "could not be reached",
+}
+
+_STATUS = {
+    401: "refused access (401)", 403: "refused access (403): it may block this server's network",
+    404: "has no record (404)", 429: "is rate-limiting this server (429): try again in a minute",
+    500: "had an internal error (500)", 502: "is unavailable (502)", 503: "is unavailable (503)",
+    504: "timed out (504)",
+}
+
+
+def _status_error(url: str, code: int) -> SourceError:
+    return SourceError(f"{_host(url)} {_STATUS.get(code, f'returned HTTP {code}')}")
+
+
 def _request(method: str, url: str, *, params=None, json_body=None, headers=None, timeout=60) -> requests.Response:
     _throttle(url)
     try:
         return SESSION.request(method, url, params=params, json=json_body, headers=headers, timeout=timeout)
     except requests.RequestException as e:
-        # Report only the host and error class: the full message would contain the query URL.
-        raise SourceError(f"{_host(url)}: {e.__class__.__name__}") from None
+        # Report only the host and a plain description: the full message would contain the query URL.
+        name = e.__class__.__name__
+        raise SourceError(f"{_host(url)} {_PLAIN.get(name, f'failed ({name})')}") from None
 
 
 def get_json(url: str, params: dict | None = None, *, shared: bool = False, headers: dict | None = None,
-             timeout: float = 60, allow_404: bool = False, **_ignored) -> Any:
+             timeout: float = 60, allow_404: bool = False, allow_400: bool = False, **_ignored) -> Any:
     params = _with_ncbi_key(url, params)
     key = url + json.dumps(params, sort_keys=True)
     if shared and (hit := _shared_get(key)) is not None:
@@ -105,8 +133,10 @@ def get_json(url: str, params: dict | None = None, *, shared: bool = False, head
     r = _request("GET", url, params=params, headers={"Accept": "application/json", **(headers or {})}, timeout=timeout)
     if allow_404 and r.status_code == 404:
         return None
+    if allow_400 and r.status_code == 400:
+        return {}
     if r.status_code >= 400:
-        raise SourceError(f"{_host(url)} returned HTTP {r.status_code}")
+        raise _status_error(url, r.status_code)
     try:
         data = r.json()
     except ValueError:
@@ -120,7 +150,7 @@ def get_text(url: str, params: dict | None = None, *, timeout: float = 60, **_ig
     params = _with_ncbi_key(url, params)
     r = _request("GET", url, params=params, timeout=timeout)
     if r.status_code >= 400:
-        raise SourceError(f"{_host(url)} returned HTTP {r.status_code}")
+        raise _status_error(url, r.status_code)
     return r.text
 
 
@@ -128,8 +158,11 @@ def post_json(url: str, body: dict, *, timeout: float = 60, headers: dict | None
     h = {"Content-Type": "application/json", "Accept": "application/json", **(headers or {})}
     r = _request("POST", url, json_body=body, headers=h, timeout=timeout)
     if r.status_code >= 400:
-        raise SourceError(f"{_host(url)} returned HTTP {r.status_code}")
-    return r.json()
+        raise _status_error(url, r.status_code)
+    try:
+        return r.json()
+    except ValueError:
+        raise SourceError(f"{_host(url)} did not return JSON") from None
 
 
 def _with_ncbi_key(url: str, params: dict | None) -> dict | None:

@@ -11,6 +11,17 @@ from claudecurate.sources.gnomad import Frequencies, GnomadResult
 from claudecurate.sources.insilico import Annotation, revel_strength
 from claudecurate.variant import parse_variant
 
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """Offline tests: Ensembl calls in the variant reader fail as if unreachable (the reader then skips them)."""
+    from claudecurate import variant
+    from claudecurate.http import SourceError
+
+    def offline(*_a, **_k):
+        raise SourceError("offline")
+    monkeypatch.setattr(variant, "get_json", offline)
+
 FIX = Path(__file__).parent / "fixtures"
 
 
@@ -312,3 +323,37 @@ def test_cli_will_not_take_variant_from_a_pipe(monkeypatch, capsys):
         logging.disable(logging.NOTSET)
         sys.excepthook, threading.excepthook = saved
     assert "run in a terminal" in capsys.readouterr().err
+
+
+def test_clean_clinvar_style_names():
+    from claudecurate.variant import _clean
+    assert _clean("NM_000540.3(RYR1):c.1840C>T (p.Arg614Cys)") == "NM_000540.3:c.1840C>T"
+    assert _clean(" NM_007294.4(BRCA1):c.68_69del (p.Glu23fs) ") == "NM_007294.4:c.68_69del"
+
+
+def test_bare_hgvs_needs_a_gene():
+    with pytest.raises(ValueError, match="needs a gene"):
+        parse_variant("c.1840C>T")
+
+
+def _fake_genome(monkeypatch, seq: str):
+    import re as _re
+    from claudecurate import variant
+
+    def fake(url, *a, **k):
+        lo, hi = map(int, _re.search(r":(\d+)\.\.(\d+):1", url).groups())
+        return {"seq": seq[lo - 1:hi]}
+    monkeypatch.setattr(variant, "get_json", fake)
+
+
+def test_indel_left_aligned_like_gnomad(monkeypatch):
+    from claudecurate.variant import Variant, normalise
+    _fake_genome(monkeypatch, "GG" + "CAT" * 3 + "GG")     # positions 1-13
+    v = normalise(Variant("7", 8, "TCAT", "T"))             # right-most copy of a CAT deletion
+    assert (v.pos, v.ref, v.alt) == (2, "GCAT", "G")
+
+
+def test_reference_mismatch_is_caught(monkeypatch):
+    _fake_genome(monkeypatch, "A" * 50)
+    with pytest.raises(ValueError, match="not C"):
+        parse_variant("7-20-C-T")
