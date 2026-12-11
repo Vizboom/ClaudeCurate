@@ -153,6 +153,23 @@ def render(cur: Curation, a: Assessment | None = None, narrative: str | None = N
             for art in p.domain_literature:
                 L.append(f"- {art.citation}")
 
+    dm = cur.domains
+    if dm:
+        L.append("\n### Domains and their literature")
+        L += [f"- {line}" for line in dm.summary()]
+        L.append("\n| Domain | Source | Residues | ClinVar P/LP | ClinVar B/LB | Enrichment | PubMed |\n|---|---|---|---|---|---|---|")
+        for d in dm.domains:
+            enr = f"{d.enrichment:.1f}×" if d.enrichment is not None else "-"
+            papers = "too general" if d.too_general else ("-" if d.pubmed_count is None else d.pubmed_count)
+            L.append(f"| {'**' + d.label + '** ◀' if d.contains_variant else d.label} | {d.source} | {d.span} | "
+                     f"{len(d.plp)} | {len(d.blb)} | {enr} | {papers} |")
+        if dm.focus_papers:
+            L.append("\n**Papers on the variant's domain** (★ names this variant):")
+            for x in dm.focus_papers:
+                L.append(f"- {'★ ' if x.names_variant else ''}[{x.article.citation}]({x.article.url}). "
+                         f"*{', '.join(x.categories)}*{'; residues ' + ', '.join(x.residues) if x.residues else ''}. "
+                         f"{x.key_sentence}")
+
     # 9. Databases
     L.append("\n## 9. Variant databases")
     L.append("### ClinVar")

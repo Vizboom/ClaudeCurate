@@ -76,6 +76,16 @@ def _evidence(cur: Curation, a: Assessment) -> dict:
             "same_residue_variants": cur.protein.same_residue_variants,
             "residue_check": cur.protein.residue_check,
         },
+        "domains": cur.domains and {
+            "summary": cur.domains.summary(),
+            "domains": [{"name": d.label, "source": d.source, "range": d.span, "contains_variant": d.contains_variant,
+                         "clinvar_plp": len(d.plp), "clinvar_blb": len(d.blb), "enrichment": d.enrichment,
+                         "pubmed_papers": d.pubmed_count} for d in cur.domains.domains],
+            "variant_domain_papers": [{"pmid": x.article.pmid, "title": x.article.title, "year": x.article.year,
+                                       "covers": x.categories, "residues": x.residues, "names_variant": x.names_variant,
+                                       "key_sentence": x.key_sentence} for x in cur.domains.focus_papers],
+            "window_plp": cur.domains.window_plp, "window_blb": cur.domains.window_blb,
+        },
         "clinvar": [{
             "url": r.url, "aggregate": r.aggregate, "review_status": r.review_status,
             "submissions": [{"submitter": s.submitter, "classification": s.classification,
@@ -140,6 +150,8 @@ def _flag_unknown_pmids(text: str, cur: Curation) -> str:
         known.add(r.pmid)
     if cur.protein:
         known.update(a.pmid for a in cur.protein.domain_literature)
+    if cur.domains:
+        known.update(x.article.pmid for x in cur.domains.focus_papers)
     known.update(re.findall(r"PMID:(\d+)", " ".join(REF.values())))  # guideline papers the engine cites
     unknown = sorted({p for p in re.findall(r"PMID:?\s*(\d{5,9})", text) if p not in known})
     if unknown:

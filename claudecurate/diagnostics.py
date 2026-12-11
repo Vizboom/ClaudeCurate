@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .sources import clingen, clinvar, cspec, gnomad, insilico, lovd, ncbi, panelapp, protein
+from .sources import clingen, clinvar, cspec, domains, gnomad, insilico, lovd, ncbi, panelapp, protein
 from .variant import Variant, parse_variant
 
 TEST_GENE = "CFTR"
@@ -67,6 +67,7 @@ CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("gnomAD", _gnomad),
     ("ClinVar variant lookup", lambda: f"{len(clinvar.records_for(TEST_VARIANT))} record(s)"),
     ("UniProt", lambda: protein.protein_context(TEST_GENE, None).accession),
+    ("InterPro / Pfam domains", lambda: f"{len(domains.pfam_domains('P13569'))} Pfam domains"),
     ("LOVD", lambda: f"{len(lovd.entries_for(TEST_GENE, TEST_VARIANT, None))} entries"),
 ]
 

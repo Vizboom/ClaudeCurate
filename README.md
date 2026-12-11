@@ -19,7 +19,7 @@ where one exists, and suggests criteria with the reasoning and references behind
 | 5 | GeneReviews chapters (with abstracts) | NCBI E-utilities (PubMed / Bookshelf) |
 | 6 | AC, AN, AF, homozygotes, grpmax FAF95, QC flags; gene pLI / LOEUF / missense Z | [gnomAD v4](https://gnomad.broadinstitute.org) GraphQL |
 | 7 | REVEL, AlphaMissense, SpliceAI (plus CADD, BayesDel), MANE Select HGVS | [Ensembl VEP REST](https://rest.ensembl.org) |
-| 8 | Protein function, domains at the residue, disease variants at/near the residue, literature | UniProt, DECIPHER links, PubMed |
+| 8 | Protein function; **domain map** with ClinVar P/LP vs B/LB density per domain; literature on every domain and a close reading of the variant's own domain (what the papers cover, the key sentence, residues reported there) | UniProt, InterPro/Pfam, ClinVar, PubMed |
 | 9 | Submissions grouped by classification (submitter, date, condition, affected status, codes, PMIDs); same-codon variants for PS1/PM5 | ClinVar, LOVD (Global Variome shared) |
 | 10 | Every PMID collected so far categorised (functional, case, segregation, de novo…) | PubMed |
 | 11 | Suggested criteria with reasoning and references; provisional classification (Bayesian points); optional Claude-written summary; **Word report** | Rule engine + VCEP specification + Claude |
@@ -36,9 +36,21 @@ pip install -e .
 streamlit run app.py
 ```
 
-Then enter a gene and a variant in the sidebar. Accepted variant forms: `19-38457545-C-T`, `chr19:38457545 C>T`,
-`19:g.38457545C>T`, or a transcript HGVS such as `NM_000540.3:c.1840C>T`. GRCh37 coordinates are lifted to GRCh38
-automatically.
+Then enter a gene and a variant in the sidebar. The variant can be written any of these ways:
+* Coordinates: `19-38457545-C-T`, `chr19:38457545 C>T` or `19:g.38457545C>T`.
+* HGVS: `NM_000540.3:c.1840C>T`, `RYR1:c.1840C>T` or `RYR1:p.Arg614Cys`.
+* A ClinVar-style name: `NM_000540.3(RYR1):c.1840C>T (p.Arg614Cys)`.
+* Against the gene you entered: `c.1840C>T`, `p.Arg614Cys` or `R614C`.
+* An rsID.
+
+Processing:
+* GRCh37 coordinates are lifted to GRCh38.
+* Coordinates are checked against the reference genome, so a position given on the wrong build is caught at the
+  start, with a hint, rather than giving empty gnomAD, ClinVar and in-silico results.
+* Indels are left-aligned the way gnomAD and ClinVar store them.
+
+**Settings → Check connections** tests every data source from the server with a fixed public variant
+(CFTR p.Phe508del), never yours. Use it if a section comes back empty on a hosted copy.
 
 ### Command line
 
@@ -62,7 +74,7 @@ Other options: `--assembly GRCh37`, `--vcep GN012`, `--claude`.
 
 | Setting | What it does |
 |---|---|
-| `NCBI_API_KEY` | Raises the NCBI rate limit from 3 to 10 requests/second (also settable in the app sidebar). |
+| `NCBI_API_KEY` or secrets `[ncbi] api_key` | Raises the NCBI rate limit from 3 to 10 requests/second. Recommended on shared hosting, where NCBI counts every app on the same IP address together. |
 | `ant auth login` or `ANTHROPIC_API_KEY` | Enables the Claude-written curation summary in step 11. |
 | `CLAUDECURATE_AUTH=off` | Skips sign-in (local use only). |
 | `CLAUDECURATE_ENABLE_HGMD_MASTERMIND=1` | Turns the dormant HGMD / Mastermind input back on (see below). |
@@ -145,6 +157,25 @@ locked.
 * Use HTTPS in either case.
 
 For local use only, `CLAUDECURATE_AUTH=off streamlit run app.py` skips sign-in and shows a warning.
+
+## Domains and their literature (step 8)
+
+* **Domain map.** Pfam domains from InterPro, plus UniProt's named features: interaction regions, motifs and
+  transmembrane helices.
+* **ClinVar counts per domain.** For each domain: its ClinVar P/LP and B/LB missense variants, and the P/LP
+  density relative to the whole protein ("enrichment"). P/LP and B/LB variants within ±15 residues of the
+  variant are counted too.
+* **PubMed counts per domain** for the gene.
+* **The variant's domain is read closely.** Its papers are found three ways:
+  * by the domain's name;
+  * by the ClinVar variants that lie in it (e.g. `R614C`, `Arg614Cys`);
+  * by the region of the protein (N-terminal, central or C-terminal).
+
+  Each paper is tagged as structure, mechanism, disease variants, functional study of variants, interaction or
+  review. The sentence that matters is quoted. Residues the abstracts report inside the domain are listed,
+  checked against the protein sequence.
+* **Feeds PM1.** When no VCEP PM1 rule places the residue, these counts become a PM1 "consider" note. A VCEP that
+  does not use PM1 is respected.
 
 ## How the criteria are suggested
 

@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from .sources import clingen, clinvar, cspec, genereviews, gnomad, insilico, literature, lovd, panelapp, protein
+from .sources import (clingen, clinvar, cspec, genereviews, gnomad, insilico, literature, lovd, panelapp,
+                      protein)
+from .sources import domains as domains_mod
 from .variant import Variant, parse_variant
 
 
@@ -41,6 +43,7 @@ class Curation:
     gnomad: gnomad.GnomadResult | None = None
     annotation: insilico.Annotation | None = None
     protein: protein.ProteinContext | None = None
+    domains: "domains_mod.DomainAnalysis | None" = None
     clinvar: list[clinvar.ClinVarRecord] = field(default_factory=list)
     codon: list[clinvar.CodonVariant] = field(default_factory=list)
     lovd: list[lovd.LovdEntry] = field(default_factory=list)
@@ -144,6 +147,17 @@ class Curation:
     def step_protein(self) -> None:
         self.protein = self._run("protein", lambda: protein.protein_context(self.gene, self.annotation))
 
+    def step_domains(self) -> None:
+        """Domain map, ClinVar density per domain and the literature on the variant's domain (needs step_protein)."""
+        if not self.protein:
+            self.errors["domains"] = "Skipped: UniProt could not be read in step 8."
+            return
+        tx = self.annotation.transcript if self.annotation else None
+        missense = self._run("domains_clinvar", lambda: clinvar.classified_missense(self.gene, tx))
+        p = self.protein
+        self.domains = self._run("domains", lambda: domains_mod.analyse(
+            self.gene, p.accession, p.sequence, p.name, p.all_regions, self.annotation, missense))
+
     def step_databases(self) -> None:
         if not self._need_variant("clinvar"):
             return
@@ -208,6 +222,7 @@ class Curation:
         self.step_gnomad()
         self.step_insilico()
         self.step_protein()
+        self.step_domains()
         self.step_databases()
         self.step_literature(**lit)
         return self

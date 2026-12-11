@@ -192,7 +192,7 @@ def assess(cur: Curation, generic_bs1_ad: float = 0.001, generic_bs1_ar: float =
     for c in crits:
         if not c.vcep_text:
             c.vcep_text = _vcep_text(vcep, c.code)
-        if c.status == MET and _vcep_blocks(vcep, c.code):
+        if c.status in (MET, CONSIDER) and _vcep_blocks(vcep, c.code):
             c.status = NA
             c.reasoning += f" Not applied: the {vcep.vcep} does not use {c.code}."
     if cur.clinvar:
@@ -466,6 +466,23 @@ def _protein(cur, vcep) -> list[Criterion]:
             out.append(Criterion("PM1", "Moderate", NOT_MET, f"Residue {pos} is outside the VCEP's PM1 regions.",
                                  [vcep.url], vcep_text=pm1.text()))
             placed = True
+    dm = getattr(cur, "domains", None)
+    if not placed and dm and dm.missense and (dm.focus or dm.window_plp):
+        parts = [f"{d.label} ({d.span}): ClinVar {len(d.plp)} P/LP vs {len(d.blb)} B/LB missense"
+                 + (f", {d.enrichment:.1f}× the protein-wide P/LP density" if d.enrichment is not None else "")
+                 for d in dm.focus]
+        where = f"Residue {pos} is in " + "; ".join(parts) + "." if parts else f"Residue {pos} is in no annotated domain."
+        local = (f" Within ±{dm.window} residues: {len(dm.window_plp)} P/LP and {len(dm.window_blb)} B/LB.")
+        hot = dm.window_plp and not dm.window_blb and len(dm.window_plp) >= 3
+        clean = any(d.plp and not d.blb for d in dm.focus)
+        hint = (" The region looks like a hotspot without benign variation, which is what PM1 asks for."
+                if hot or clean else " Benign variation in the region argues against PM1." if dm.window_blb else "")
+        refs = [d.url for d in dm.focus if d.url][:2] or ([cur.protein.url] if cur.protein else [])
+        tail = "" if _vcep_blocks(vcep, "PM1") else (
+            hint + " No VCEP PM1 rule placed this residue, so this is for the curator to judge "
+                   "(ClinGen SVI suggests up to Moderate).")
+        out.append(Criterion("PM1", "Moderate", CONSIDER, where + local + tail, refs))
+        placed = True
     if not placed and cur.protein:
         doms = [f"{f['type']} {f['description']} ({f['start']}-{f['end']})" for f in cur.protein.features_at_position
                 if f["type"] not in ("Topological domain",)]

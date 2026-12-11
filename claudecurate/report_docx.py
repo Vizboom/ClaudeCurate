@@ -101,6 +101,14 @@ def _table(doc, headers: list[str], rows: list[list], widths_cm: list[float] | N
                     sz.set(qn("w:val"), str(int(font_pt * 2)))
                     rpr.append(sz)
     if widths_cm:
+        # Word honours fixed widths only with autofit off and the grid columns set as well as each cell.
+        t.autofit = False
+        tbl_pr = t._tbl.tblPr
+        layout = OxmlElement("w:tblLayout")
+        layout.set(qn("w:type"), "fixed")
+        tbl_pr.append(layout)
+        for i, w in enumerate(widths_cm):
+            t.columns[i].width = Cm(w)
         for row in t.rows:
             for i, w in enumerate(widths_cm):
                 row.cells[i].width = Cm(w)
@@ -216,6 +224,7 @@ def build(cur: Curation, a: Assessment | None = None, narrative: str | None = No
     _gnomad(doc, cur)
     _insilico(doc, cur)
     _protein(doc, cur)
+    _domains(doc, cur)
     _databases(doc, cur)
     _literature(doc, cur)
     if a:
@@ -407,6 +416,63 @@ def _protein(doc, cur):
         for art in p.domain_literature:
             q = doc.add_paragraph(style="List Bullet")
             _hyperlink(q, art.url, art.citation)
+
+
+def _domains(doc, cur):
+    dm = cur.domains
+    doc.add_heading("Domains and their literature", level=2)
+    if not dm:
+        doc.add_paragraph("The domain analysis could not be run" + (f" ({cur.errors['domains']})" if cur.errors.get("domains") else "") + ".")
+        return
+    for line in dm.summary():
+        doc.add_paragraph(line, style="List Bullet")
+    for n in dm.notes:
+        doc.add_paragraph(n).runs[0].italic = True
+    rows = []
+    for d in dm.domains:
+        rows.append([("link", d.url, d.label) if d.url else d.label, d.source, d.span, len(d.plp), len(d.blb),
+                     f"{d.enrichment:.1f}×" if d.enrichment is not None else "-",
+                     "too general" if d.too_general else ("-" if d.pubmed_count is None else d.pubmed_count),
+                     "◀ variant" if d.contains_variant else ""])
+    table = _table(doc, ["Domain", "Source", "Residues", "ClinVar P/LP", "ClinVar B/LB", "P/LP enrichment",
+                         "PubMed", ""], rows, [5.0, 1.5, 2.0, 1.5, 1.5, 1.6, 1.6, 1.6], font_pt=8)
+    for d, row in zip(dm.domains, table.rows[1:]):
+        if d.contains_variant:
+            for cell in row.cells:
+                _shade(cell, "FCE8D5")
+    m = dm.missense
+    if m:
+        doc.add_paragraph(
+            f"ClinVar missense variants classified P/LP or B/LB, positioned on {m.transcript or 'the curation transcript'}. "
+            "Enrichment is P/LP per residue in the domain divided by P/LP per residue across the protein. "
+            "VCEP PM1 rules take precedence over these counts.").runs[0].italic = True
+    target = dm.focus or ([dm.nearest] if dm.nearest else [])
+    if not target:
+        return
+    doc.add_heading(("Literature on the variant's domain: " if dm.focus else "Literature on the nearest domain: ")
+                    + " + ".join(d.label for d in target), level=3)
+    for d in target:
+        if d.plp or d.blb:
+            _kv(doc, f"{d.label} ClinVar P/LP", ", ".join(d.plp) or "none")
+            _kv(doc, f"{d.label} ClinVar B/LB", ", ".join(d.blb) or "none")
+    if dm.focus_queries:
+        para = doc.add_paragraph()
+        para.add_run("Found in PubMed: ").bold = True
+        from urllib.parse import quote
+        for i, (label, q, n) in enumerate(dm.focus_queries):
+            if i:
+                para.add_run("; ")
+            _hyperlink(para, f"https://pubmed.ncbi.nlm.nih.gov/?term={quote(q)}", f"{n} by {label}")
+    if dm.category_counts:
+        _kv(doc, "What the papers cover", " · ".join(f"{k} {v}" for k, v in dm.category_counts.items()))
+    if dm.literature_residues:
+        _kv(doc, "Residues in this domain reported in these papers", ", ".join(
+            sorted(dm.literature_residues, key=lambda r: int(re.sub(r"\D", "", r) or 0))))
+    _table(doc, ["Paper", "Covers", "Residues", "Key sentence"],
+           [[("link", x.article.url, ("★ " if x.names_variant else "") + x.article.citation), ", ".join(x.categories),
+             ", ".join(x.residues), x.key_sentence] for x in dm.focus_papers],
+           [5.2, 2.6, 2.0, 6.8], font_pt=7.5)
+    doc.add_paragraph("★ names this variant.").runs[0].italic = True
 
 
 def _databases(doc, cur):

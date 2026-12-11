@@ -357,3 +357,55 @@ def test_reference_mismatch_is_caught(monkeypatch):
     _fake_genome(monkeypatch, "A" * 50)
     with pytest.raises(ValueError, match="not C"):
         parse_variant("7-20-C-T")
+
+
+# ---- domains -------------------------------------------------------------------------------------
+
+def test_domain_search_terms_avoid_ambiguous_words():
+    from claudecurate.sources.domains import search_terms
+    assert search_terms("MIR 1", "Ryanodine receptor 1", "RYR1") == ["MIR domain"]         # not bare "MIR" (microRNA)
+    assert search_terms("RyR domain", "Ryanodine receptor 1", "RYR1") == []               # the gene family itself
+    assert search_terms("B30.2/SPRY 1", "", "RYR1") == ["B30.2/SPRY", "B30.2 domain", "SPRY domain"]
+    assert search_terms("Interaction with FKBP1A", "", "RYR1")[0] == "FKBP1A"
+
+
+def test_residues_checked_against_sequence():
+    from claudecurate.sources.domains import residues_in_range
+    seq = "M" * 613 + "R" + "M" * 100
+    text = "The R614C and Arg614His mutations, unlike G614S or R9999C, and the S2 subunit at 3 mM"
+    assert residues_in_range(text, seq, 600, 700) == ["R614C", "R614H"]
+
+
+def test_key_sentence_prefers_variant_then_domain():
+    from claudecurate.sources.domains import key_sentence
+    abstract = "Channels open. The SPRY domain binds partners. R614C alters gating strongly. We conclude more work."
+    assert key_sentence(abstract, ["R614C", "SPRY domain"]) == "R614C alters gating strongly."
+    assert key_sentence(abstract, ["nothing here"]) == "We conclude more work."
+
+
+def test_domain_analysis_places_variant_and_counts_clinvar(monkeypatch):
+    from claudecurate.sources import domains
+    from claudecurate.sources.clinvar import MissenseMap
+    from claudecurate.sources.ncbi import Article
+    monkeypatch.setattr(domains, "pfam_domains", lambda acc: [
+        domains.Domain("RIH domain", "Pfam", "PF01365", 443, 635), domains.Domain("SPRY domain", "Pfam", "PF00622", 660, 794)])
+    monkeypatch.setattr(domains, "esearch", lambda db, q, retmax=0, sort=None: (3, ["1"] if retmax else []))
+    monkeypatch.setattr(domains, "fetch_articles", lambda ids: {"1": Article(
+        "1", title="RYR1 R614C in the N-terminal domain", abstract="Cryo-EM structure shows R614C destabilises it.", year="2020")})
+    seq = "A" * 613 + "R" + "A" * 1386
+    ann = _ann(protein_pos=614, ref_aa="R", alt_aa="C")
+    mm = MissenseMap("NM_1", [(600, "A600T", "P/LP"), (614, "R614H", "P/LP"), (620, "A620V", "P/LP"),
+                              (700, "A700V", "B/LB"), (1500, "A1500T", "P/LP")], {"P/LP": 4, "B/LB": 1})
+    regions = [{"type": "Domain", "start": 581, "end": 797, "description": "B30.2/SPRY 1"},
+               {"type": "Region", "start": 1, "end": 20, "description": "Disordered"}]
+    dm = domains.analyse("RYR1", "P1", seq, "Ryanodine receptor 1", regions, ann, mm)
+    assert [d.label for d in dm.focus] == ["RIH domain", "B30.2/SPRY 1"]          # UniProt SPRY1 kept, Disordered dropped
+    rih = dm.focus[0]
+    assert (len(rih.plp), len(rih.blb)) == (3, 0) and rih.enrichment == pytest.approx((3 / 193) / (4 / 2000))
+    assert dm.window_plp == ["A600T", "R614H", "A620V"] and dm.window_blb == []
+    paper = dm.focus_papers[0]
+    assert paper.names_variant and paper.residues == ["R614C"] and "Structure" in paper.categories
+    cur = _cur(ann, _gnomad(found=False))
+    cur.domains = dm
+    pm1 = by(acmg.assess(cur), "PM1")[0]
+    assert pm1.status == "consider" and "hotspot without benign variation" in pm1.reasoning

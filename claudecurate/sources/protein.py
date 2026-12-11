@@ -33,6 +33,8 @@ class ProteinContext:
     variant_literature: list[Article] = field(default_factory=list)
     variant_literature_query: str = ""
     decipher_url: str = ""
+    name: str = ""
+    sequence: str = field(default="", repr=False)
 
     @property
     def url(self) -> str:
@@ -93,6 +95,8 @@ def protein_context(gene: str, ann: Annotation | None, window: int = 10) -> Prot
         features_at_position=at_pos, all_regions=regions, same_residue_variants=same,
         nearby_disease_variants=nearby, residue_check=check,
         decipher_url=f"https://www.deciphergenomics.org/gene/{gene}/overview/protein-genomic-info",
+        name=entry.get("proteinDescription", {}).get("recommendedName", {}).get("fullName", {}).get("value", ""),
+        sequence=seq,
     )
     ctx.domain_literature = _search(f"{gene}[tiab] AND (domain[tiab] OR structure[tiab] OR mechanism[tiab]) "
                                     f"AND (review[pt] OR structure[tiab])", 8)

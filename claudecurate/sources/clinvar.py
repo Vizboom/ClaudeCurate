@@ -165,3 +165,51 @@ def same_codon(gene: str, protein_short: str | None, alt_aa: str | None) -> list
             same_aa_change=bool(alt_aa) and hit == f"{protein_short}{alt_aa}",
         ))
     return out
+
+
+_P_TITLE = re.compile(r"^(?P<tx>[A-Z]{2}_\d+)(?:\.\d+)?\(.*?\):c\.\S+ \(p\.(?P<ref>[A-Z][a-z]{2})(?P<pos>\d+)(?P<alt>[A-Z][a-z]{2})\)$")
+_CLASS_QUERIES = {
+    "P/LP": "(clinsig_pathogenic[prop] OR clinsig_likely_pathogenic[prop])",
+    "B/LB": "(clinsig_benign[prop] OR clinsig_likely_benign[prop])",
+}
+
+
+@dataclass
+class MissenseMap:
+    """ClinVar-classified missense variants along the protein (for domain and hotspot analysis)."""
+    transcript: str
+    variants: list[tuple[int, str, str]]   # (residue, change such as R614C, "P/LP" or "B/LB")
+    totals: dict[str, int]                 # ClinVar counts per class before any cap
+    skipped_other_transcript: int = 0
+    capped: bool = False
+
+
+def classified_missense(gene: str, transcript: str | None, cap: int = 1500) -> MissenseMap:
+    """P/LP and B/LB missense variants in the gene, positioned on the curation's transcript.
+
+    Positions are read from ClinVar's preferred names (NM_...(GENE):c.X (p.Arg614Cys)); a record named on
+    another transcript is left out rather than risk wrong numbering.
+    """
+    from .insilico import AA3
+    one = {v: k for k, v in AA3.items()}
+    want = (transcript or "").split(".")[0]
+    out, totals, skipped, capped = [], {}, 0, False
+    for cls, q in _CLASS_QUERIES.items():
+        n, ids = esearch("clinvar", f'{gene}[gene] AND "missense variant"[molecular consequence] AND {q}', retmax=cap)
+        totals[cls] = n
+        capped |= n > cap
+        for i in range(0, len(ids), 300):
+            chunk = ids[i:i + 300]
+            res = get_json(f"{EUTILS}/esummary.fcgi", {"db": "clinvar", "id": ",".join(chunk), "retmode": "json"})
+            for vid in chunk:
+                m = _P_TITLE.match((res.get("result", {}).get(vid) or {}).get("title", ""))
+                if not m:
+                    continue
+                if want and m["tx"] != want:
+                    skipped += 1
+                    continue
+                ref, alt = one.get(m["ref"]), one.get(m["alt"])
+                if ref and alt:
+                    pos = int(m["pos"])
+                    out.append((pos, f"{ref}{pos}{alt}", cls))
+    return MissenseMap(transcript or "", sorted(set(out)), totals, skipped, capped)
