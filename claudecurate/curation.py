@@ -9,6 +9,7 @@ from typing import Any, Callable
 from .sources import (clingen, clinvar, cspec, genereviews, gnomad, insilico, literature, lovd, panelapp,
                       protein)
 from .sources import domains as domains_mod
+from .sources import case_reports as case_reports_mod
 from .sources import myvariant
 from .variant import Variant, parse_variant
 
@@ -79,6 +80,8 @@ class Curation:
     hgmd: list[literature.HgmdEntry] = field(default_factory=list)
     mastermind_pmids: list[str] = field(default_factory=list)
     literature: list[literature.LiteratureItem] = field(default_factory=list)
+    case_reports: "case_reports_mod.CaseReportSummary | None" = None
+    case_reports_reason: str = ""            # why the case-report scan did or did not run
     errors: dict[str, str] = field(default_factory=dict)
     notes: dict[str, str] = field(default_factory=dict)   # e.g. "a backup source was used"
 
@@ -197,6 +200,30 @@ class Curation:
     def step_genereviews(self) -> None:
         self.gene_reviews = self._run("genereviews", lambda: genereviews.gene_reviews(self.gene)) or []
 
+    def step_case_reports(self) -> None:
+        """PubMed case reports, only when the gene has no ClinGen validity curation, VCEP or GeneReviews chapter.
+
+        It costs up to three PubMed requests, so it is skipped whenever curated evidence exists, and also when
+        one of those three sources could not be reached (absence would then be unknown)."""
+        self.case_reports = None
+        failed = [n for k, n in (("clingen", "ClinGen"), ("cspec", "CSpec"), ("genereviews", "GeneReviews"))
+                  if k in self.errors]
+        have = [n for n, x in (("ClinGen gene-disease validity", self.validity), ("a VCEP", self.vceps),
+                               ("GeneReviews", self.gene_reviews)) if x]
+        if have:
+            self.case_reports_reason = "Not run: the gene has " + ", ".join(have) + "."
+            return
+        if failed:
+            self.case_reports_reason = ("Not run: " + ", ".join(failed) + " could not be reached, so it is not "
+                                        "known that curated evidence is missing.")
+            return
+        entry = self.panel.entry if self.panel else None
+        self.case_reports = self._run("case_reports", lambda: case_reports_mod.scan(
+            self.gene, self.gene_summary.name if self.gene_summary else "",
+            entry.panel_name if entry else "", entry.phenotypes if entry else [], self.annotation))
+        self.case_reports_reason = ("Run because the gene has no ClinGen gene-disease validity curation, no VCEP "
+                                    "and no GeneReviews chapter.")
+
     def step_gnomad(self) -> None:
         if self._need_variant("gnomad"):
             self.gnomad = self._run("gnomad", lambda: gnomad.lookup(self.variant.gnomad_id, self.gene))
@@ -291,6 +318,7 @@ class Curation:
         self.step_genereviews()
         self.step_gnomad()
         self.step_insilico()
+        self.step_case_reports()
         self.step_protein()
         self.step_domains()
         self.step_databases()

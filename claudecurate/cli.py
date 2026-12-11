@@ -82,6 +82,7 @@ def main(argv: list[str] | None = None) -> int:
     step("GeneReviews", cur.step_genereviews)
     step("gnomAD", cur.step_gnomad)
     step("VEP in silico", cur.step_insilico)
+    step("PubMed case reports (only if no ClinGen, VCEP or GeneReviews)", cur.step_case_reports)
     step("UniProt / PubMed", cur.step_protein)
     step("Domains and domain literature", cur.step_domains)
     step("ClinVar / LOVD", cur.step_databases)

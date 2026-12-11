@@ -65,6 +65,11 @@ def _evidence(cur: Curation, a: Assessment) -> dict:
             "criteria": {k: v.text()[:600] for k, v in cur.vcep.criteria.items() if v.text()},
         },
         "genereviews": [{"title": r.title, "url": r.url, "primary": r.primary} for r in cur.gene_reviews],
+        "case_reports": ({"why": cur.case_reports_reason, "summary": cur.case_reports.summary(),
+                          "papers": [{"pmid": r.article.pmid, "year": r.article.year, "title": r.article.title,
+                                      "context": r.matches_context, "names_variant": r.names_variant,
+                                      "mentions": r.patterns} for r in cur.case_reports.patient_reports[:60]]}
+                         if cur.case_reports else None),
         "gnomad": g and {
             "found": g.found, "url": g.url, "ac": f.ac if f else 0, "an": f.an if f else 0,
             "homozygotes": f.homozygotes if f else 0,
@@ -153,6 +158,8 @@ def _flag_unknown_pmids(text: str, cur: Curation) -> str:
         known.update(a.pmid for a in cur.protein.domain_literature)
     if cur.domains:
         known.update(x.article.pmid for x in cur.domains.focus_papers)
+    if cur.case_reports:
+        known.update(r.article.pmid for r in cur.case_reports.reports)
     known.update(re.findall(r"PMID:(\d+)", " ".join(REF.values())))  # guideline papers the engine cites
     unknown = sorted({p for p in re.findall(r"PMID:?\s*(\d{5,9})", text) if p not in known})
     if unknown:

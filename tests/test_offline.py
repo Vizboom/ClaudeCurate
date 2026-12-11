@@ -510,3 +510,33 @@ def test_engine_uses_lab_cutoffs():
 def test_frequencies_as_decimals():
     from claudecurate.cutoffs import decimal
     assert decimal(1.23e-5) == "0.0000123" and decimal(0.0512) == "0.0512" and decimal(None) == "n/a"
+
+
+# ---- PubMed case reports, only without ClinGen / VCEP / GeneReviews ------------------------------------
+def test_case_reports_only_when_nothing_curated(monkeypatch):
+    from claudecurate.sources import case_reports
+    from claudecurate.sources.ncbi import Article
+    calls = []
+    monkeypatch.setattr(case_reports, "esearch", lambda db, q, retmax=0, sort=None: (calls.append(q) or (3, ["1", "2", "3"])))
+    monkeypatch.setattr(case_reports, "fetch_articles", lambda ids: {
+        "1": Article("1", title="SRSF1 haploinsufficiency causes a developmental disorder", year="2023",
+                     abstract="We describe 17 individuals with de novo SRSF1 variants and intellectual disability."),
+        "2": Article("2", title="SRSF1-mediated splicing of PAH variants", year="2022",
+                     abstract="Patients with PAH variants; SRSF1-mediated splicing was studied in cells."),
+        "3": Article("3", title="SRSF1 in breast cancer", year="2021",
+                     abstract="Somatic SRSF1 mutations in tumours of patients.")})
+    cur = Curation("SRSF1")
+    from claudecurate.sources.clingen import ValidityCuration
+    cur.validity = [ValidityCuration("d", "MONDO:1", "AD", "Definitive", "GCEP", "SOP10", "2024", "")]
+    cur.step_case_reports()
+    assert cur.case_reports is None and not calls and "ClinGen" in cur.case_reports_reason
+    cur.validity = []
+    cur.errors["genereviews"] = "down"
+    cur.step_case_reports()
+    assert cur.case_reports is None and not calls and "could not be reached" in cur.case_reports_reason
+    del cur.errors["genereviews"]
+    cur.step_case_reports()
+    cr = cur.case_reports
+    assert len(calls) == 1 and cr.total == 3
+    assert [r.article.pmid for r in cr.patient_reports] == ["1"] and {r.article.pmid for r in cr.other} == {"2", "3"}
+    assert cr.counts["De novo"] == 1 and "1 describes a patient" in cr.summary()[0]

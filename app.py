@@ -45,7 +45,8 @@ def pm_links(pmids) -> str:
 
 
 STEP_NAMES = {"insilico": "Ensembl VEP", "clinvar": "ClinVar", "clinvar_codon": "ClinVar same-codon search",
-              "lovd": "LOVD", "gnomad": "gnomAD", "domains": "Domain analysis", "domains_clinvar": "ClinVar domain map"}
+              "lovd": "LOVD", "gnomad": "gnomAD", "domains": "Domain analysis", "domains_clinvar": "ClinVar domain map",
+              "case_reports": "PubMed case reports"}
 
 
 def show_error(cur: Curation, *steps: str) -> None:
@@ -183,6 +184,7 @@ if go:
         ("GeneReviews", cur.step_genereviews),
         ("gnomAD", cur.step_gnomad),
         ("Ensembl VEP: REVEL, AlphaMissense, SpliceAI", cur.step_insilico),
+        ("PubMed case reports (only if no ClinGen, VCEP or GeneReviews)", cur.step_case_reports),
         ("UniProt and PubMed", cur.step_protein),
         ("Domains: InterPro/Pfam, ClinVar density and domain literature", cur.step_domains),
         ("ClinVar and LOVD", cur.step_databases),
@@ -284,6 +286,28 @@ for r in cur.gene_reviews:
         st.write(r.abstract)
 if not cur.gene_reviews and "genereviews" not in cur.errors:
     st.info("No GeneReviews chapter mentions this gene.")
+
+# ---- 5b. case reports, only when nothing curated exists ---------------------------------------
+show_error(cur, "case_reports")
+cr = cur.case_reports
+if cr:
+    st.subheader("PubMed case reports")
+    st.caption(cur.case_reports_reason + f" [Search in PubMed]({cr.url})")
+    for line in cr.summary():
+        st.markdown(f"- {line}")
+    pm_col = {"PubMed": st.column_config.LinkColumn(display_text=r"https://pubmed\.ncbi\.nlm\.nih\.gov/(\d+)/")}
+    if cr.patient_reports:
+        st.dataframe(
+            [{"Names variant": "✅" if r.names_variant else "", "Context": "✅" if r.matches_context else "",
+              "Year": r.article.year, "Title": r.article.title, "Mentions": ", ".join(r.patterns),
+              "Journal": r.article.journal, "PubMed": r.url} for r in cr.patient_reports],
+            hide_index=True, use_container_width=True, column_config=pm_col)
+    if cr.other:
+        with st.expander(f"Other matches not counted ({len(cr.other)}): check for patients the filter missed"):
+            st.dataframe([{"Year": r.article.year, "Title": r.article.title, "PubMed": r.url} for r in cr.other],
+                         hide_index=True, use_container_width=True, column_config=pm_col)
+elif cur.case_reports_reason.startswith("Not run: ") and "could not be reached" in cur.case_reports_reason:
+    st.caption("PubMed case-report scan " + cur.case_reports_reason[0].lower() + cur.case_reports_reason[1:])
 
 # ---- 6. gnomAD -----------------------------------------------------------------------------------
 st.header("6 · Population data (gnomAD v4)")

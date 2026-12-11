@@ -181,6 +181,16 @@ the Word report. The domain table and the literature sit in expanders below it.
 * **Feeds PM1.** When no VCEP PM1 rule places the residue, these counts become a PM1 "consider" note. A VCEP that
   does not use PM1 is respected.
 
+## Case reports when nothing curated exists
+
+If the gene has no ClinGen gene-disease validity curation, no VCEP and no GeneReviews chapter, step 5 also
+searches PubMed once for the gene with clinical-genetics terms (case report, de novo, heterozygous,
+exome sequencing, proband…) and reads the 200 most recent abstracts. It counts the papers that describe
+patients with variants in the gene: how many fit the curation context, the inheritance and zygosity they
+mention, family or segregation data, and any that name the variant. Each count links to its PMIDs; papers the
+filter left out are listed separately so you can check them. The scan does not run when any curated source
+exists, or when one of the three could not be reached, because it costs extra PubMed queries.
+
 ## Transcript, cut-offs and frequencies
 
 * The title shows the variant on its **MANE Select** transcript with the c. and the predicted p. in brackets,

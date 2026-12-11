@@ -362,6 +362,22 @@ def _genereviews(doc, cur):
         p = doc.add_paragraph(style="List Bullet")
         _hyperlink(p, r.url, r.title)
         p.add_run(f" ({r.year}). PMID:{r.pmid}" + (". Gene listed in chapter." if r.primary else ""))
+    cr = cur.case_reports
+    if cr:
+        doc.add_heading("PubMed case reports", level=2)
+        p = doc.add_paragraph()
+        p.add_run(cur.case_reports_reason + " ").italic = True
+        _hyperlink(p, cr.url, "PubMed search")
+        for line in cr.summary():
+            doc.add_paragraph(line, style="List Bullet")
+        if cr.patient_reports:
+            _table(doc, ["PMID", "Year", "Title", "Context", "Names variant", "Mentions"],
+                   [[("link", r.url, r.article.pmid), r.article.year, r.article.title,
+                     "yes" if r.matches_context else "", "yes" if r.names_variant else "", ", ".join(r.patterns)]
+                    for r in cr.patient_reports], [1.8, 1.1, 8.0, 1.4, 1.6, 3.6], font_pt=7.5)
+        if cr.other:
+            doc.add_paragraph("Other matches not counted (check for patients the filter missed): "
+                              + ", ".join(f"PMID:{r.article.pmid}" for r in cr.other)).runs[0].font.size = Pt(8)
 
 
 def _gnomad(doc, cur):

@@ -111,6 +111,16 @@ def render(cur: Curation, a: Assessment | None = None, narrative: str | None = N
         L.append(f"- [{r.title}]({r.url}) ({r.year}){' (gene listed in chapter)' if r.primary else ''}. PMID:{r.pmid}")
     if not cur.gene_reviews:
         L.append("No GeneReviews chapter found.")
+    cr = cur.case_reports
+    if cr:
+        L.append(f"\n### PubMed case reports\n_{cur.case_reports_reason}_ [PubMed search]({cr.url})\n")
+        L.extend(f"- {line}" for line in cr.summary())
+        L.append("\n| PMID | Year | Title | Context | Names variant | Mentions |\n|---|---|---|---|---|---|")
+        for r in cr.patient_reports:
+            L.append(f"| [{r.article.pmid}]({r.url}) | {r.article.year} | {_esc(r.article.title)} | "
+                     f"{'yes' if r.matches_context else ''} | {'yes' if r.names_variant else ''} | {', '.join(r.patterns)} |")
+        if cr.other:
+            L.append("\nOther matches not counted: " + ", ".join(f"PMID:{r.article.pmid}" for r in cr.other))
 
     # 6. gnomAD
     L.append("\n## 6. Population data (gnomAD v4)")
