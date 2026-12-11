@@ -43,14 +43,18 @@ automatically.
 ### Command line
 
 ```bash
-claudecurate RYR1 19-38457545-C-T
+claudecurate -o report.docx
 ```
+
+It asks for the gene, the variant and then the panel, choosing from the gene's PanelApp panels, so nothing
+about the query is kept in your shell history. For scripts, everything can be given as arguments instead:
 
 ```bash
 claudecurate RYR1 19-38457545-C-T --panel "Malignant Hyperthermia Susceptibility" -o report.docx
 ```
 
-Without `--panel` it lists the gene's panels and stops, so the context is always an explicit choice. With a panel,
+Without `--panel` and outside a terminal, it lists the gene's panels and stops, so the context is always an
+explicit choice. With a panel,
 `-o` is required: a `.docx` path writes the Word report, a `.md` path writes Markdown. Nothing else is written.
 Other options: `--assembly GRCh37`, `--vcep GN012`, `--claude`.
 
@@ -72,17 +76,41 @@ The app keeps no record of what was curated.
   *Clear curation* in the sidebar wipes without downloading. The file is always called
   `variant_curation_report.docx`, so your downloads list doesn't name the variant, and its author and editor
   fields are blank.
-* **No disk cache and no logs.** Responses are held in memory only for the length of the curation. The only
-  thing shared between sessions is two public, non-query-specific lists: ClinGen's validity list and CSpec's
-  rule-set list. Request logging from the HTTP libraries is silenced, errors name only the service (never the
-  URL), and Streamlit's own logging is set to errors only. A session left open is dropped 60 seconds after its
+* **No disk cache and no logs.**
+  * Responses are held in memory only for the length of the curation. The only thing shared between sessions
+    is two public lists that say nothing about any query: ClinGen's validity list and CSpec's rule-set list.
+  * Every log message is switched off at start-up (`claudecurate/privacy.py`), Streamlit's own included.
+  * If the app crashes, the host's console shows only the error type, never the message or traceback,
+    because those can contain the variant.
+  * Error messages on screen name only the service, never the URL.
+* **The report leaves server memory shortly after you download it.**
+  * The Word file is built only when you click the button.
+  * Its download link stops working after 20 seconds, because the file is then deleted from server memory.
+  * Streamlit on its own would keep the file for a while longer.
+* **Nothing in the browser.** The input boxes have autofill turned off, so the browser doesn't remember what was
+  typed. The app stores nothing in browser storage. A session left open is dropped 60 seconds after its
   browser tab closes.
+* **Command line.** `claudecurate -o report.docx` asks for the gene, variant and panel, so they don't end up
+  in your shell history or the process list. Passing them as arguments still works, but then your shell
+  records them.
+* Tested: a full curation, then the download. Afterwards:
+  * the server log held nothing;
+  * no files had been written;
+  * the browser storage and the page held nothing;
+  * the report link returned 404.
+
+  A deliberately crashing page with a marker in its error message leaked the marker five times into the log
+  without silencing, and zero times with it.
 * **What the app cannot erase:**
   * The public services it queries see each request and may log it: PanelApp, ClinGen, NCBI, gnomAD, Ensembl,
     UniProt, ClinVar and LOVD.
   * The optional Claude summary sends the evidence to Anthropic, and the app warns you before it does.
+  * Your sign-in provider (Auth0) logs who signed in and when, but not what they curated.
   * Your hosting provider's access logs record that someone used the app. They don't record which variant,
     because queries travel inside the app's websocket rather than in URLs.
+  * The report's download link appears once in those access logs, as a random hash that can't be turned back
+    into the variant, and it stops working after 20 seconds.
+  * Python can't securely overwrite memory. Erased data is released for reuse, not scrubbed.
   * Whatever you do with the downloaded file afterwards is up to you.
 
 ## Invite-only access

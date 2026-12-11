@@ -10,10 +10,14 @@ from __future__ import annotations
 import gc
 import os
 
-import streamlit as st
+from claudecurate import privacy
+
+privacy.silence()  # before anything else: no log line or traceback may carry the variant
+
+import streamlit as st  # noqa: E402
 
 from claudecurate import acmg, report_docx
-from claudecurate.auth import require_invited_user
+from claudecurate.auth import require_invited_user  # noqa: E402
 from claudecurate.config import ENABLE_HGMD_MASTERMIND
 from claudecurate.curation import Curation
 from claudecurate.sources.literature import HGMD_CLASSES
@@ -55,8 +59,8 @@ with st.sidebar:
     st.title("🧬 ClaudeCurate")
     st.caption("ACMG/AMP variant curation from a gene and a genomic coordinate.")
     with st.form(f"input_{nonce}"):
-        gene = st.text_input("Gene symbol", placeholder="e.g. RYR1", key=f"w_gene_{nonce}").strip().upper()
-        variant = st.text_input("Variant", placeholder="e.g. 19-38457545-C-T", key=f"w_var_{nonce}",
+        gene = st.text_input("Gene symbol", placeholder="e.g. RYR1", key=f"w_gene_{nonce}", autocomplete="off").strip().upper()
+        variant = st.text_input("Variant", placeholder="e.g. 19-38457545-C-T", key=f"w_var_{nonce}", autocomplete="off",
                                 help="19-38457545-C-T · chr19:38457545 C>T · NM_000540.3:c.1840C>T")
         assembly = st.radio("Coordinates", ["GRCh38", "GRCh37"], horizontal=True, key=f"w_asm_{nonce}")
         start = st.form_submit_button("Start curation", type="primary", use_container_width=True)
@@ -64,7 +68,7 @@ with st.sidebar:
         st.button("Clear curation", on_click=wipe_curation, use_container_width=True,
                   help="Erase this curation from the session without downloading the report")
     with st.expander("Settings"):
-        ncbi_key = st.text_input("NCBI API key (optional, faster)", type="password", key="w_ncbi")
+        ncbi_key = st.text_input("NCBI API key (optional, faster)", type="password", key="w_ncbi", autocomplete="off")
         if ncbi_key:
             os.environ["NCBI_API_KEY"] = ncbi_key
         st.caption("Nothing about your queries is stored or logged. Each curation is held only in this "
@@ -448,9 +452,17 @@ if llm.available():
     if st.session_state.get("narrative"):
         st.markdown(st.session_state.narrative)
 
-docx_bytes = report_docx.build(cur, a, st.session_state.get("narrative"))
+
+
+def make_report(cur=cur, a=a, narrative=st.session_state.get("narrative")) -> bytes:
+    """Built only when the button is clicked, then deleted from server memory shortly after the download."""
+    data = report_docx.build(cur, a, narrative)
+    privacy.purge_download(data)
+    return data
+
+
 st.download_button(
-    "Download Word report and erase this curation", docx_bytes,
+    "Download Word report and erase this curation", make_report,
     # A generic name, so browser download history does not record the gene or variant.
     file_name="variant_curation_report.docx",
     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

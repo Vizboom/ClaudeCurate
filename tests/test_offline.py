@@ -262,3 +262,53 @@ def test_hgmd_mastermind_hidden_by_default(monkeypatch):
     assert importlib.reload(config).ENABLE_HGMD_MASTERMIND is True
     monkeypatch.delenv("CLAUDECURATE_ENABLE_HGMD_MASTERMIND")
     importlib.reload(config)
+
+
+def test_silence_drops_logs_and_hides_exception_messages(capsys):
+    import logging
+    import sys
+    import threading
+    from claudecurate import privacy
+    saved = (sys.excepthook, threading.excepthook)
+    try:
+        privacy.silence()
+        logging.getLogger("streamlit.anything").error("SECRET-VARIANT")
+        try:
+            raise ValueError("SECRET-VARIANT")
+        except ValueError as e:
+            sys.excepthook(type(e), e, e.__traceback__)
+        err = capsys.readouterr().err
+        assert "SECRET" not in err and "ValueError" in err
+    finally:
+        logging.disable(logging.NOTSET)
+        sys.excepthook, threading.excepthook = saved
+
+
+def test_purge_removes_report_from_streamlit_memory():
+    # Fails loudly if a Streamlit upgrade changes the internals that purge relies on.
+    from streamlit.runtime.media_file_manager import MediaFileManager
+    from streamlit.runtime.media_file_storage import MediaFileKind
+    from streamlit.runtime.memory_media_file_storage import MemoryMediaFileStorage
+    from claudecurate import privacy
+    mgr = MediaFileManager(MemoryMediaFileStorage("/media"))
+    keep = mgr._storage.load_and_get_id(b"other", "text/plain", MediaFileKind.DOWNLOADABLE, "a.txt")
+    fid = mgr._storage.load_and_get_id(b"report", "application/x", MediaFileKind.DOWNLOADABLE, "r.docx")
+    assert privacy._purge_from(mgr, b"report") == 1
+    assert fid not in mgr._storage._files_by_id and keep in mgr._storage._files_by_id
+
+
+def test_cli_will_not_take_variant_from_a_pipe(monkeypatch, capsys):
+    import io
+    import logging
+    import sys
+    import threading
+    from claudecurate import cli
+    saved = (sys.excepthook, threading.excepthook)
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    try:
+        with pytest.raises(SystemExit):
+            cli.main(["-o", "x.docx"])
+    finally:
+        logging.disable(logging.NOTSET)
+        sys.excepthook, threading.excepthook = saved
+    assert "run in a terminal" in capsys.readouterr().err

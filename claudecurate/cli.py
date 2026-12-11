@@ -1,6 +1,11 @@
-"""Command line: run every step without the UI and write a Markdown report.
+"""Command line: run every step without the UI and write a Word (or Markdown) report.
 
-    claudecurate RYR1 19-38457545-C-T --panel "Muscular dystrophy and myopathy_Paediatric" -o report.md
+    claudecurate -o report.docx
+
+asks for the gene, the variant and the panel, so none of them ends up in your shell history or in the
+system's process list. They can also be given as arguments, but then your shell records them:
+
+    claudecurate RYR1 19-38457545-C-T --panel "Malignant Hyperthermia Susceptibility" -o report.docx
 """
 
 from __future__ import annotations
@@ -10,6 +15,7 @@ import sys
 from pathlib import Path
 
 from . import acmg, report, report_docx
+from . import privacy
 from .config import ENABLE_HGMD_MASTERMIND
 from .curation import Curation
 
@@ -17,10 +23,11 @@ from .curation import Curation
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="claudecurate", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("gene")
-    ap.add_argument("variant", help="19-38457545-C-T, chr19:38457545 C>T or NM_000540.3:c.1840C>T")
+    ap.add_argument("gene", nargs="?", help="Gene symbol (asked for if left out)")
+    ap.add_argument("variant", nargs="?", help="19-38457545-C-T, chr19:38457545 C>T or NM_000540.3:c.1840C>T "
+                                                "(asked for if left out)")
     ap.add_argument("--assembly", default="GRCh38", choices=["GRCh38", "GRCh37"])
-    ap.add_argument("--panel", help="PanelApp Australia panel name or id (default: list panels and exit)")
+    ap.add_argument("--panel", help="PanelApp Australia panel name or id (default: choose from a list)")
     ap.add_argument("--vcep", help="CSpec SVI id to use (e.g. GN012); default picks the best match")
     if ENABLE_HGMD_MASTERMIND:
         ap.add_argument("--hgmd", help="File with pasted HGMD rows (accession, class, PMIDs)")
@@ -30,8 +37,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-o", "--output",
                     help="Report file: .docx for Word (recommended) or .md for Markdown")
     args = ap.parse_args(argv)
-    if args.panel and not args.output:
+    privacy.silence()
+    interactive = sys.stdin.isatty()
+    if not args.output and (args.panel or interactive):
         ap.error("-o/--output is required (e.g. -o report.docx)")
+    if not args.gene or not args.variant:
+        if not interactive:
+            ap.error("give the gene and variant, or run in a terminal to be asked for them")
+        args.gene = args.gene or input("Gene symbol: ").strip()
+        args.variant = args.variant or input("Variant: ").strip()
 
     cur = Curation(gene=args.gene.upper())
     cur.set_variant(args.variant, args.assembly)
@@ -43,10 +57,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"PanelApp: {cur.errors.get('panelapp')}", file=sys.stderr)
         return 2
     if not args.panel:
-        print(f"{cur.gene} is on {len(cur.gene_summary.panels)} PanelApp Australia panels. Choose one with --panel:\n")
+        print(f"{cur.gene} is on {len(cur.gene_summary.panels)} PanelApp Australia panels:\n", file=sys.stderr)
         for p in cur.gene_summary.panels:
-            print(f"  {p.panel_id:>5}  [{p.confidence:5}] {p.panel_name}  ({p.moi})")
-        return 1
+            print(f"  {p.panel_id:>5}  [{p.confidence:5}] {p.panel_name}  ({p.moi})", file=sys.stderr)
+        if not interactive:
+            print("\nChoose one with --panel.", file=sys.stderr)
+            return 1
+        args.panel = input("\nPanel id: ").strip()
     panel = next((p for p in cur.gene_summary.panels
                   if str(p.panel_id) == args.panel or p.panel_name.lower() == args.panel.lower()), None)
     if not panel:
