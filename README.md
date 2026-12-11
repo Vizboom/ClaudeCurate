@@ -22,7 +22,7 @@ where one exists, and suggests criteria with the reasoning and references behind
 | 8 | Protein function; **domain map** with ClinVar P/LP vs B/LB density per domain; literature on every domain and a close reading of the variant's own domain (what the papers cover, the key sentence, residues reported there) | UniProt, InterPro/Pfam, ClinVar, PubMed |
 | 9 | Submissions grouped by classification (submitter, date, condition, affected status, codes, PMIDs); same-codon variants for PS1/PM5 | ClinVar, LOVD (Global Variome shared) |
 | 10 | Every PMID collected so far categorised (functional, case, segregation, de novo…) | PubMed |
-| 11 | Suggested criteria with reasoning and references; provisional classification (Bayesian points); optional Claude-written summary; **Word report** | Rule engine + VCEP specification + Claude |
+| 11 | Suggested criteria with reasoning and references; optional Claude-written summary; **Word report** | Rule engine + VCEP specification + Claude |
 
 ## Running it
 
@@ -216,8 +216,8 @@ SpliceAI or LOVD. Settings → Check connections tests every source, the backup 
   splice and start-loss variants are flagged for the decision tree.
 * **PM1** from VCEP residue ranges; **PS1 / PM5** from ClinVar variants at the same residue; **PM4**, **BP7**,
   **PP2** and **BS2** pointers.
-* **Points** follow Tavtigian et al. 2020 (PMID 32720330). ClinVar assertions are evidence pointers only (no PP5 /
-  BP6). The tool warns when its suggestion conflicts with an expert-panel ClinVar assertion.
+* No overall classification is given: the page lists the criteria met and the curator classifies. ClinVar
+  assertions are evidence pointers only (no PP5 / BP6). The tool warns when its suggestion conflicts with an expert-panel ClinVar assertion.
 
 ## Limits
 

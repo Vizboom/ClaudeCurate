@@ -28,8 +28,9 @@ Write a concise curation summary in Markdown:
 1. One paragraph: gene-disease context and inheritance for the chosen panel, and which VCEP rules apply.
 2. A table of the criteria you would apply (code with strength, one-line justification, references).
 3. Criteria you considered but would not apply, and why (one line each).
-4. What further evidence would most change the classification.
-5. The resulting classification with the points total, stated as provisional.
+4. What further evidence would most change the criteria applied.
+
+Do not state an overall classification or a points total: the curator decides the classification.
 
 Rules: use the VCEP's specification wherever one is given, else ClinGen SVI recommendations.
 Cite only PMIDs and URLs that appear in the evidence; never invent a reference. Where the engine
@@ -101,7 +102,7 @@ def _evidence(cur: Curation, a: Assessment) -> dict:
                         "sources": i.sources, "abstract": i.article.abstract[:900]}
                        for i in cur.literature if i.mentions_variant][:40],
         "engine": {
-            "classification": a.classification, "points": a.points, "notes": a.notes,
+            "notes": a.notes,
             "criteria": [{"code": c.label, "status": c.status, "reasoning": c.reasoning, "refs": c.refs}
                          for c in a.criteria],
         },

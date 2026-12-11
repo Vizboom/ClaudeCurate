@@ -103,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         out.write_bytes(report_docx.build(cur, assessment, text))
     print(f"Report written to {out}", file=sys.stderr)
-    print(f"\nProvisional: {assessment.classification} ({assessment.points} pts): {assessment.summary_codes}",
+    print(f"\nCriteria met: {assessment.summary_codes or 'none'}",
           file=sys.stderr)
     return 0
 

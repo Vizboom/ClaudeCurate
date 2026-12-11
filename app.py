@@ -534,10 +534,7 @@ if items:
 # ---- 11. criteria --------------------------------------------------------------------------------
 st.header("11 · Suggested criteria")
 a = acmg.assess(cur)
-k1, k2, k3 = st.columns([2, 1, 3])
-k1.metric("Provisional classification", a.classification)
-k2.metric("Points", a.points)
-k3.metric("Criteria met", a.summary_codes)
+st.markdown(f"**Criteria met:** {a.summary_codes or 'none'}")
 for n in a.notes:
     (st.warning if n.startswith("WARNING") else st.caption)(n)
 for status, title in (("met", "Applied"), ("consider", "Needs your review")):

@@ -228,7 +228,7 @@ def render(cur: Curation, a: Assessment | None = None, narrative: str | None = N
     # 11. Criteria
     if a:
         L.append("\n## 11. Suggested ACMG/AMP criteria")
-        L.append(f"**Provisional classification: {a.classification}** ({a.points} points; met: {a.summary_codes})\n")
+        L.append(f"**Criteria met:** {a.summary_codes or 'none'}\n")
         for n in a.notes:
             L.append(f"- {n}")
         L.append("\n| Criterion | Status | Reasoning | References |\n|---|---|---|---|")

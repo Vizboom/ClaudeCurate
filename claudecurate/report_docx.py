@@ -222,7 +222,6 @@ def build(cur: Curation, a: Assessment | None = None, narrative: str | None = No
         doc.add_heading("Summary", level=1)
         if ts:
             _kv(doc, "Variant", f"{ts.line} ({ts.basis})")
-        _kv(doc, "Provisional classification", f"{a.classification} ({a.points} points)")
         _kv(doc, "Criteria applied", a.summary_codes)
         review = [c.label for c in a.criteria if c.status == "consider"]
         _kv(doc, "For curator review", ", ".join(review) or "none")
