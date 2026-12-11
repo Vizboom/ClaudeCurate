@@ -314,7 +314,8 @@ st.header("6 · Population data (gnomAD v4)")
 show_error(cur, "gnomad")
 gn = cur.gnomad
 if gn:
-    st.markdown(f"[{gn.variant_id} in gnomAD]({gn.url})" + (f" · ClinGen allele {gn.caid}" if gn.caid else ""))
+    st.markdown(f"[gnomAD region {gn.region} (±25 bp)]({gn.url}) · [variant page]({gn.variant_url})"
+                + (f" · ClinGen allele {gn.caid}" if gn.caid else ""))
     if gn.found:
         b = gn.best
         gaf, ggrp = b.grpmax_af
@@ -378,8 +379,8 @@ if ann:
                                   else "n/a", *cut.spliceai_tone(ann.spliceai_max)), unsafe_allow_html=True)
     i4.metric("CADD phred", ann.cadd_phred if ann.cadd_phred is not None else "n/a")
     st.caption(f"SpliceAI detail: {ann.spliceai_summary}. Red: the value meets a pathogenic cut-off; green: a "
-               "benign one; amber: a caution; grey: no cut-off met. Cut-offs are the lab defaults unless the "
-               "VCEP gives its own.")
+               "benign one; amber: a caution; grey: no cut-off met. Cut-offs are ClinGen's (REVEL: Pejaver 2022, "
+               "PMID 36413997; SpliceAI: Walker 2023, PMID 37352859) unless the VCEP gives its own.")
 
 # ---- 8. protein ----------------------------------------------------------------------------------
 st.header("8 · Protein function and domains")
@@ -411,9 +412,7 @@ dm = cur.domains
 if dm:
     if dm.domains:
         try:
-            st.image(domain_plot.render(dm, cur.gene, (cur.annotation.hgvsp.split(":")[-1]
-                                                       if cur.annotation and cur.annotation.hgvsp else "")),
-                     width="stretch")
+            st.image(domain_plot.render(dm, cur.gene, domain_plot.variant_label(cur.annotation)), width="stretch")
             st.caption("Coloured boxes are Pfam/UniProt domains; the black outline marks the variant's domain. "
                        "Ticks show ClinVar missense variants: P/LP above the protein, B/LB below.")
         except Exception as e:  # the picture is optional; never fail the page over it
@@ -567,8 +566,10 @@ for status, title in (("met", "Applied"), ("consider", "Needs your review")):
         continue
     st.subheader(f"{STATUS_ICON[status]} {title} ({len(group)})")
     for c in group:
-        with st.expander(f"**{c.label}**: {c.reasoning[:110]}{'…' if len(c.reasoning) > 110 else ''}",
-                         expanded=status == "met"):
+        with st.expander(f"{'⚠️ ' if c.warning else ''}**{c.label}**: {c.reasoning[:110]}"
+                         f"{'…' if len(c.reasoning) > 110 else ''}", expanded=status == "met" or bool(c.warning)):
+            if c.warning:
+                st.warning(c.warning)
             st.markdown(c.reasoning)
             if c.refs:
                 st.markdown("**References:** " + ", ".join(
@@ -577,7 +578,8 @@ for status, title in (("met", "Applied"), ("consider", "Needs your review")):
                 st.caption(f"VCEP specification: {c.vcep_text}")
 rest = [c for c in a.criteria if c.status in ("not met", "not applicable")]
 with st.expander(f"Not met / not applicable ({len(rest)})"):
-    st.dataframe([{"Criterion": c.label, "Status": c.status, "Reasoning": c.reasoning} for c in rest],
+    st.dataframe([{"Criterion": ("⚠️ " if c.warning else "") + c.label, "Status": c.status,
+                   "Reasoning": (f"WARNING: {c.warning} " if c.warning else "") + c.reasoning} for c in rest],
                  hide_index=True, use_container_width=True)
 st.caption("✅ applied automatically · 🔎 needs curator review of the listed evidence · decision support only, "
            "not a clinical report.")

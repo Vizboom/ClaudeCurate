@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from ..http import SourceError, post_json
 
 API = "https://gnomad.broadinstitute.org/api"
+REGION_PAD = 25   # bp either side of the variant in the gnomAD link-out
 
 _SEQ_FIELDS = """ac an af homozygote_count hemizygote_count filters
   faf95 { popmax popmax_population }
@@ -78,6 +79,18 @@ class GnomadResult:
 
     @property
     def url(self) -> str:
+        """The gnomAD region ±25 bp around the variant, so differently normalised or named entries show too."""
+        return f"https://gnomad.broadinstitute.org/region/{self.region}?dataset=gnomad_r4"
+
+    @property
+    def region(self) -> str:
+        chrom, pos, ref = self.variant_id.split("-")[:3]
+        start = int(pos)
+        end = start + max(len(ref), 1) - 1
+        return f"{chrom}-{max(start - REGION_PAD, 1)}-{end + REGION_PAD}"
+
+    @property
+    def variant_url(self) -> str:
         return f"https://gnomad.broadinstitute.org/variant/{self.variant_id}?dataset=gnomad_r4"
 
     @property

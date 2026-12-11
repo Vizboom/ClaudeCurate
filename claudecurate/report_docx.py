@@ -387,7 +387,9 @@ def _gnomad(doc, cur):
         doc.add_paragraph("gnomAD could not be queried.")
         return
     p = doc.add_paragraph()
-    _hyperlink(p, gn.url, f"{gn.variant_id} in gnomAD")
+    _hyperlink(p, gn.url, f"gnomAD region {gn.region} (±25 bp)")
+    p.add_run(" · ")
+    _hyperlink(p, gn.variant_url, "variant page")
     if gn.caid:
         p.add_run(f" (ClinGen allele {gn.caid})")
     if gn.found:
@@ -435,7 +437,7 @@ def _insilico(doc, cur):
     ], [3.5, 2.5, 11.5])
     _colour_rows(t, [rt[0], cutoffs.NEUTRAL, st_[0], cutoffs.NEUTRAL, cutoffs.NEUTRAL])
     doc.add_paragraph("Shading: red meets a pathogenic cut-off, green a benign one, amber a caution. Cut-offs are "
-                      "the lab defaults unless the VCEP gives its own.").runs[0].italic = True
+                      "ClinGen's (REVEL: Pejaver 2022; SpliceAI: Walker 2023) unless the VCEP gives its own.").runs[0].italic = True
 
 
 def _protein(doc, cur):
@@ -475,8 +477,8 @@ def _domains(doc, cur):
     if dm.domains:
         try:
             from . import domain_plot
-            label = cur.annotation.hgvsp.split(":")[-1] if cur.annotation and cur.annotation.hgvsp else ""
-            doc.add_picture(io.BytesIO(domain_plot.render(dm, cur.gene, label)), width=Cm(16.5))
+            doc.add_picture(io.BytesIO(domain_plot.render(dm, cur.gene, domain_plot.variant_label(cur.annotation))),
+                            width=Cm(16.5))
             doc.add_paragraph("Coloured boxes are Pfam/UniProt domains; the outlined box is the variant's domain. "
                               "Ticks show ClinVar missense variants: P/LP above the protein, B/LB below.").runs[0].italic = True
         except Exception as e:  # the picture is optional
@@ -586,5 +588,10 @@ def _criteria(doc, a: Assessment):
         doc.add_heading(title, level=2)
         rows = []
         for c in group:
-            rows.append([c.label, c.reasoning, ", ".join(c.refs)])
-        _table(doc, ["Criterion", "Reasoning", "References"], rows, [2.6, 10.4, 4.5], font_pt=8)
+            rows.append([("⚠ " if c.warning else "") + c.label,
+                         (f"WARNING: {c.warning}\n" if c.warning else "") + c.reasoning, ", ".join(c.refs)])
+        t = _table(doc, ["Criterion", "Reasoning", "References"], rows, [2.6, 10.4, 4.5], font_pt=8)
+        for c, row in zip(group, t.rows[1:]):
+            if c.warning:
+                for cell in row.cells:
+                    _shade(cell, cutoffs.HEX[cutoffs.CAUTION])

@@ -197,12 +197,33 @@ exists, or when one of the three could not be reached, because it costs extra Pu
   e.g. `NM_000540.3:c.1840C>T p.(Arg614Cys)`. Without MANE Select it uses ClinVar's transcript for the variant,
   then the Ensembl VEP transcript, and says which.
 * Scores are coloured against the cut-offs the criteria use: red meets a pathogenic cut-off, green a benign
-  one, amber a caution, grey none. Lab defaults: REVEL ≥0.64 (PP3), SpliceAI ≥0.2 (PP3), missense Z >2
-  (PP2 to consider), pLI ≤0.1 (LoF-tolerant: check the mechanism before PVS1); REVEL ≤0.29 and SpliceAI ≤0.1
-  for BP4. A VCEP that gives its own number replaces the default, and the page names the source. The defaults
-  are in `claudecurate/cutoffs.py`.
+  one, amber a caution, grey none. In-silico cut-offs follow ClinGen's general recommendations
+  ([ClinGen variant classification guidance](https://www.clinicalgenome.org/tools/clingen-variant-classification-guidance/)):
+  REVEL PP3 ≥0.644 / 0.773 / 0.932 (Supporting / Moderate / Strong) and BP4 ≤0.290 / 0.183 / 0.016
+  (Pejaver 2022, PMID 36413997); SpliceAI PP3 ≥0.2 and BP4 ≤0.1 (Walker 2023, PMID 37352859). Gene-constraint
+  flags are lab defaults: missense Z >2 (PP2 to consider), pLI ≤0.1 (LoF-tolerant). A VCEP that gives its own
+  number replaces the default, and the page names the source. All are in `claudecurate/cutoffs.py`.
 * Allele frequencies, groupmax AF and groupmax FAF95 are shown as decimals. Groupmax leaves out the
   bottlenecked groups (Amish, Ashkenazi Jewish, Finnish, Middle Eastern), as gnomAD does.
+
+## Frequency, PVS1 and positions without a VCEP
+
+* **Frequency** (no VCEP): BA1 when the grpmax FAF is above 0.05 (Ghosh 2018), except variants on ClinGen's
+  BA1 exception list. ClinGen's gnomAD v4 guidance (June 2025) advises against strict absence, so dominant
+  PM2_Supporting compares the grpmax FAF with a threshold: the tool uses 0.00001 because ClinGen gives no
+  number without a VCEP; set a calculated threshold where disease prevalence is known. BS1 is offered for review
+  above a screening value, with a pointer to the calculated (Whiffin) approach.
+* **PM2 not met**: PS4, PS1, PM5 and PM2 carry a warning (amber in the report), because that evidence assumes
+  a rare variant.
+* **PVS1**: truncating and canonical splice variants are assessed as before; other variants with a SpliceAI
+  score at or above the cut-off, or a splice-region consequence, are flagged for the ClinGen splicing decision
+  tree. If the gene has no ClinGen gene-disease validity curation, VCEP or GeneReviews chapter, PVS1 is never
+  applied automatically: it is queried with a warning that loss of function is not an established mechanism.
+* **gnomAD link**: opens the gnomAD region ±25 bp around the variant, so differently normalised or named
+  entries show too; the variant page is linked beside it.
+* **Domain map without a protein change** (intronic, UTR, upstream): the variant is placed at the nearest
+  codon, from its c. position or, failing that, the Ensembl canonical transcript's exons, and drawn with a
+  dashed line marked "approximate".
 
 ## Backup sources
 
@@ -221,7 +242,7 @@ SpliceAI or LOVD. Settings → Check connections tests every source, the backup 
 * **Frequency:** BA1 / BS1 / PM2_Supporting from the joint grpmax FAF95, VCEP numbers where given (including
   their BA1 exclusion lists), else ClinGen SVI defaults.
 * **Computational:** REVEL bands from Pejaver et al. 2022 (PMID 36413997) or the VCEP's own REVEL cut-offs;
-  SpliceAI ≥ 0.2 / ≤ 0.1 from Walker et al. 2023 (PMID 37536282). AlphaMissense is shown for concordance.
+  SpliceAI ≥ 0.2 / ≤ 0.1 from Walker et al. 2023 (PMID 37352859). AlphaMissense is shown for concordance.
 * **PVS1:** NMD prediction from exon position, following Abou Tayoun et al. 2018 (PMID 30192042); canonical
   splice and start-loss variants are flagged for the decision tree.
 * **PM1** from VCEP residue ranges; **PS1 / PM5** from ClinVar variants at the same residue; **PM4**, **BP7**,

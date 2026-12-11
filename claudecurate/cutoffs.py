@@ -1,7 +1,8 @@
 """Score cut-offs used to apply evidence, and the colour each value gets on screen and in the report.
 
-Defaults are the lab's own; a VCEP rule set that quotes its own number for a criterion replaces the default
-for that criterion. Every cut-off carries where it came from, so the page and the report can say so.
+In-silico defaults follow ClinGen's general recommendations (Pejaver 2022 for REVEL, Walker 2023 for SpliceAI);
+the gene-constraint flags are the lab's own. A VCEP rule set that quotes its own number for a criterion replaces
+the default for that criterion. Every cut-off carries where it came from, so the page and the report can say so.
 """
 
 from __future__ import annotations
@@ -10,18 +11,23 @@ import math
 import re
 from dataclasses import dataclass
 
-# Lab defaults
-REVEL_PP3 = 0.64          # REVEL at or above: PP3 (Supporting; higher calibrated tiers still apply)
-SPLICEAI_PP3 = 0.20       # SpliceAI max delta at or above: PP3 (splicing)
+# ClinGen general recommendations (clinicalgenome.org/tools/clingen-variant-classification-guidance)
+REVEL_PP3 = 0.644         # REVEL ≥: PP3_Supporting; 0.773 Moderate, 0.932 Strong (Pejaver 2022, PMID 36413997)
+REVEL_BP4 = 0.290         # REVEL ≤: BP4_Supporting; 0.183 Moderate, 0.016 Strong
+SPLICEAI_PP3 = 0.20       # SpliceAI max Δ ≥: PP3 (splicing) (Walker 2023, PMID 37352859)
+SPLICEAI_BP4 = 0.10       # SpliceAI max Δ ≤: BP4 / BP7, no splicing impact
+CLINGEN_INSILICO = "ClinGen"
+# Lab defaults (gene constraint)
 MIS_Z = 2.0               # missense Z above: missense-constrained gene (PP2 to consider)
 PLI_MAX = 0.10            # pLI at or below: LoF-tolerant gene (check the mechanism before PVS1)
-REVEL_BP4 = 0.290         # REVEL at or below: BP4 (Pejaver 2022 Supporting)
-SPLICEAI_BP4 = 0.10       # SpliceAI max delta at or below: no splicing impact
 
 # Colours (light backgrounds that keep black text readable), by what the value means for the evidence
 PATHOGENIC, BENIGN, CAUTION, NEUTRAL = "pathogenic", "benign", "caution", "neutral"
 HEX = {PATHOGENIC: "F8D0CC", BENIGN: "CDEBD3", CAUTION: "FCE8C3", NEUTRAL: "EDEDED"}
 ST_COLOUR = {PATHOGENIC: "red", BENIGN: "green", CAUTION: "orange", NEUTRAL: "gray"}
+
+
+DEFAULT_SOURCES = ("lab default", "ClinGen, Pejaver 2022", "ClinGen, Walker 2023")
 
 
 @dataclass
@@ -40,6 +46,10 @@ class Cutoff:
 
     def colour(self, x: float | None) -> str:
         return self.kind if self.passes(x) else NEUTRAL
+
+    @property
+    def from_vcep(self) -> bool:
+        return self.source not in DEFAULT_SOURCES
 
     @property
     def text(self) -> str:
@@ -93,16 +103,16 @@ def for_vcep(vcep) -> Cutoffs:
     name = f"{vcep.svi_id} VCEP" if vcep else ""
     pp3, bp4, pp2, pvs1 = (_vcep_text(vcep, c) for c in ("PP3", "BP4", "PP2", "PVS1"))
 
-    def pick(default: float, text: str, label: str, direction: str) -> tuple[float, str]:
+    def pick(default: float, text: str, label: str, direction: str, src: str) -> tuple[float, str]:
         v = _quoted(text, label, direction)
-        return (v, name) if v is not None and not math.isnan(v) else (default, "lab default")
+        return (v, name) if v is not None and not math.isnan(v) else (default, src)
 
-    r, rs = pick(REVEL_PP3, pp3, r"REVEL", "up")
-    s, ss = pick(SPLICEAI_PP3, pp3, r"SpliceAI", "up")
-    z, zs = pick(MIS_Z, pp2, r"(?:missense\s*)?Z[- ]?score|missense Z", "up")
-    p, ps = pick(PLI_MAX, pvs1, r"pLI", "down")
-    rb, rbs = pick(REVEL_BP4, bp4, r"REVEL", "down")
-    sb, sbs = pick(SPLICEAI_BP4, bp4, r"SpliceAI", "down")
+    r, rs = pick(REVEL_PP3, pp3, r"REVEL", "up", "ClinGen, Pejaver 2022")
+    s, ss = pick(SPLICEAI_PP3, pp3, r"SpliceAI", "up", "ClinGen, Walker 2023")
+    z, zs = pick(MIS_Z, pp2, r"(?:missense\s*)?Z[- ]?score|missense Z", "up", "lab default")
+    p, ps = pick(PLI_MAX, pvs1, r"pLI", "down", "lab default")
+    rb, rbs = pick(REVEL_BP4, bp4, r"REVEL", "down", "ClinGen, Pejaver 2022")
+    sb, sbs = pick(SPLICEAI_BP4, bp4, r"SpliceAI", "down", "ClinGen, Walker 2023")
     return Cutoffs(
         revel=Cutoff("REVEL", r, ">=", "PP3", PATHOGENIC, rs),
         spliceai=Cutoff("SpliceAI", s, ">=", "PP3 (splicing)", PATHOGENIC, ss),

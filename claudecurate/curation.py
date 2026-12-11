@@ -248,8 +248,26 @@ class Curation:
         tx = self.annotation.transcript if self.annotation else None
         missense = self._run("domains_clinvar", lambda: clinvar.classified_missense(self.gene, tx))
         p = self.protein
+        approx = None
+        if not (self.annotation and self.annotation.protein_pos):
+            approx = self._approx_position(len(p.sequence))
         self.domains = self._run("domains", lambda: domains_mod.analyse(
-            self.gene, p.accession, p.sequence, p.name, p.all_regions, self.annotation, missense))
+            self.gene, p.accession, p.sequence, p.name, p.all_regions, self.annotation, missense, approx=approx))
+
+    def _approx_position(self, length: int):
+        """Nearest codon for a variant with no protein change: from its c. position, else from the genome."""
+        from .http import SourceError
+        from .sources import position
+        if self.annotation and self.annotation.hgvsc:
+            a = position.from_hgvsc(self.annotation.hgvsc, length)
+            if a:
+                return a
+        if self.variant:
+            try:
+                return position.from_genome(self.gene, self.variant.chrom, self.variant.pos, length)
+            except (SourceError, KeyError, ValueError):
+                return None
+        return None
 
     def step_databases(self) -> None:
         if not self._need_variant("clinvar"):

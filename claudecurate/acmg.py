@@ -31,9 +31,10 @@ REF = {
     "POINTS": "Tavtigian 2020, PMID:32720330",
     "PVS1": "Abou Tayoun 2018, PMID:30192042",
     "REVEL": "Pejaver 2022, PMID:36413997",
-    "SPLICE": "Walker 2023, PMID:37536282",
+    "SPLICE": "Walker 2023, PMID:37352859",
     "BA1": "Ghosh 2018, PMID:30311383",
     "FREQ": "Whiffin 2017, PMID:28518168",
+    "GNOMAD_V4": "ClinGen VCEP Review Committee, gnomAD v4 guidance v3.0 (June 2025)",
     "PP5": "Biesecker 2018, PMID:29543229",
     "PS3": "Brnich 2019, PMID:31892348",
     "PM3": "ClinGen SVI PM3 recommendation v1.0",
@@ -50,6 +51,7 @@ class Criterion:
     reasoning: str
     refs: list[str] = field(default_factory=list)
     vcep_text: str = ""
+    warning: str = ""          # shown prominently, e.g. when PM2 is not met for PS4 / PS1 / PM5
 
     @property
     def label(self) -> str:
@@ -149,6 +151,52 @@ def _ranges(text: str) -> list[tuple[int, int]]:
     return out
 
 
+CLINGEN_BA1 = 0.05          # Ghosh 2018 (PMID 30311383): grpmax FAF > 5%
+CLINGEN_PM2_AD = 0.00001    # tool default for dominant contexts without a VCEP (ClinGen gives no number)
+
+# ClinGen BA1 exception list (July 2018): ClinGen allele IDs, and gene + c. as a fallback
+BA1_EXCEPTIONS = {
+    "CA114709": ("ACAD9", "c.-44_-41dup"), "CA172210": ("GJB2", "c.109G>A"), "CA113797": ("HFE", "c.187C>G"),
+    "CA113795": ("HFE", "c.845G>A"), "CA280114": ("MEFV", "c.1105C>T"), "CA280116": ("MEFV", "c.1223G>A"),
+    "CA210261": ("PIBF1", "c.1214G>A"), "CA312214": ("ACADS", "c.511C>T"), "CA090886": ("BTD", "c.1330G>C"),
+}
+
+
+def _ba1_exception(cur) -> str:
+    caid = (cur.gnomad.caid if cur.gnomad else "") or ""
+    if caid in BA1_EXCEPTIONS:
+        g, c = BA1_EXCEPTIONS[caid]
+        return f"{g} {c}"
+    c_dot = (cur.annotation.hgvsc.split(":", 1)[-1] if cur.annotation and cur.annotation.hgvsc else "")
+    for g, c in BA1_EXCEPTIONS.values():
+        if g == cur.gene and c_dot.startswith(c):
+            return f"{g} {c}"
+    return ""
+
+
+PM2_DEPENDENT = {
+    "PS4": "case counts or case-control data are not reliable evidence for a variant this frequent in the population",
+    "PS1": "a pathogenic call for the same amino-acid change cannot be borrowed if this variant is too common for the "
+           "disease",
+    "PM5": "a pathogenic call for another change at this residue cannot be borrowed if this variant is too common for "
+           "the disease",
+    "PM2": "the variant is more frequent than the PM2 threshold",
+}
+
+
+def _warn_if_pm2_fails(crits: list[Criterion]) -> None:
+    """When PM2 is not met, warn on PS4, PS1 and PM5 (and PM2 itself): their evidence assumes a rare variant."""
+    pm2 = next((c for c in crits if c.code == "PM2"), None)
+    if not pm2 or pm2.status != NOT_MET:
+        return
+    for c in crits:
+        if c.code in PM2_DEPENDENT and c.status in (MET, CONSIDER, NOT_MET):
+            if c.code != "PM2" and c.status == NOT_MET:
+                continue
+            c.warning = (f"PM2 not met: {PM2_DEPENDENT[c.code]}. Check the frequency against the disease before "
+                         "using this evidence.")
+
+
 def _excluded_from_frequency(vcep: VCEPSpec | None, hgvsc: str) -> bool:
     if not (vcep and hgvsc and ":" in hgvsc):
         return False
@@ -181,6 +229,7 @@ def assess(cur: Curation, generic_bs1_ad: float = 0.001, generic_bs1_ar: float =
     crits += _protein(cur, vcep)
     crits += _review_items(cur, vcep)
 
+    _warn_if_pm2_fails(crits)
     for c in crits:
         if not c.vcep_text:
             c.vcep_text = _vcep_text(vcep, c.code)
@@ -214,7 +263,8 @@ def _conflict_notes(cur: Curation, a: Assessment) -> None:
             theirs = s.classification.lower()
             theirs = "benign" if "benign" in theirs else "pathogenic" if "pathogenic" in theirs else "vus"
             if {ours, theirs} == {"benign", "pathogenic"}:
-                a.notes.insert(0, f"WARNING: the suggested classification ({a.classification}) conflicts with "
+                lean = "benign" if ours == "benign" else "pathogenic"
+                a.notes.insert(0, f"WARNING: the criteria met ({a.summary_codes}) point {lean}, which conflicts with "
                                   f"{s.submitter}'s ClinVar assertion ({s.classification}). Check that the selected "
                                   "VCEP and panel context are the right ones for this variant's disease.")
                 return
@@ -236,15 +286,21 @@ def _population(cur, vcep, moi, recessive_only, bs1_ad, bs1_ar, pm2_ar_max) -> l
     qc_note = f" gnomAD flags: {', '.join(qc)} - check data quality before relying on frequency." if qc else ""
     freq_for_rules = faf if faf is not None else gaf
 
-    # BA1
-    ba1 = thresholds.get("BA1", 0.05)
-    src = f"{vcep.svi_id} threshold" if "BA1" in thresholds else "SVI default 5%"
+    ba1_exception = _ba1_exception(cur)
+    if ba1_exception:
+        excluded = True
+
+    # BA1 (ClinGen: grpmax FAF > 0.05, Ghosh 2018, with the ClinGen BA1 exception list)
+    ba1 = thresholds.get("BA1", CLINGEN_BA1)
+    src = f"{vcep.svi_id} threshold" if "BA1" in thresholds else "ClinGen general recommendation, grpmax FAF > 0.05"
     if g.found and freq_for_rules is not None and freq_for_rules > ba1 and not excluded:
         out.append(Criterion("BA1", "Stand Alone", MET,
                              f"gnomAD grpmax FAF {faf_txt} exceeds BA1 ({src}: {cutoffs_mod.decimal(ba1)}).{qc_note}",
                              [g.url, REF["BA1"]]))
     else:
-        why = "listed by the VCEP as a BA1/BS1 exclusion variant" if excluded else f"grpmax FAF {faf_txt} ≤ {cutoffs_mod.decimal(ba1)} ({src})"
+        why = (f"on the ClinGen BA1 exception list ({ba1_exception})" if ba1_exception else
+               "listed by the VCEP as a BA1/BS1 exclusion variant" if excluded else
+               f"grpmax FAF {faf_txt} ≤ {cutoffs_mod.decimal(ba1)} ({src})")
         out.append(Criterion("BA1", "Stand Alone", NOT_MET, f"Not met: {why}.", [g.url]))
 
     # BS1
@@ -257,9 +313,10 @@ def _population(cur, vcep, moi, recessive_only, bs1_ad, bs1_ar, pm2_ar_max) -> l
         bs1 = bs1_ar if recessive_only else bs1_ad
         if g.found and freq_for_rules and freq_for_rules > bs1:
             out.append(Criterion("BS1", "Strong", CONSIDER,
-                                 f"grpmax FAF {faf_txt} is above the generic screening value {cutoffs_mod.decimal(bs1)}. BS1 needs a "
-                                 "disease-specific maximum credible allele frequency (prevalence, penetrance, "
-                                 "allelic heterogeneity).", [g.url, REF["FREQ"]]))
+                                 f"grpmax FAF {faf_txt} is above the generic screening value {cutoffs_mod.decimal(bs1)}. ClinGen "
+                                 "gives no single BS1 number: use a calculated maximum credible allele frequency "
+                                 "(prevalence, penetrance, allelic and genetic heterogeneity) and the grpmax FAF.",
+                                 [g.url, REF["FREQ"], REF["GNOMAD_V4"]]))
         else:
             out.append(Criterion("BS1", "Strong", NOT_MET, f"grpmax FAF {faf_txt} below screening value {cutoffs_mod.decimal(bs1)}.",
                                  [g.url]))
@@ -272,6 +329,15 @@ def _population(cur, vcep, moi, recessive_only, bs1_ad, bs1_ar, pm2_ar_max) -> l
     if not g.found or ac == 0:
         status, why = MET, "Absent from gnomAD v4 (exomes and genomes)."
         why += " Confirm adequate coverage at this position in the gnomAD browser."
+    elif not vcep and not recessive_only:
+        # ClinGen gnomAD v4 guidance: do not rely on strict absence; compare the grpmax FAF with a threshold.
+        limit = CLINGEN_PM2_AD
+        fv = faf or 0.0
+        status = MET if fv <= limit else NOT_MET
+        why = (f"grpmax FAF {faf_txt if faf else '0 (too few alleles to calculate)'} "
+               f"{'≤' if status == MET else '>'} {cutoffs_mod.decimal(limit)}, the tool's generic dominant threshold "
+               "(ClinGen gives no number without a VCEP and advises against strict absence; set a calculated "
+               f"threshold if the disease prevalence is known). AC {ac}, homozygotes {f.homozygotes}.")
     elif "PM2" in thresholds:
         status = MET if (freq_for_rules or 0) <= thresholds["PM2"] else NOT_MET
         why = f"grpmax FAF {faf_txt} vs VCEP PM2 threshold {cutoffs_mod.decimal(thresholds['PM2'])}."
@@ -283,7 +349,8 @@ def _population(cur, vcep, moi, recessive_only, bs1_ad, bs1_ar, pm2_ar_max) -> l
     else:
         status, why = NOT_MET, (f"Present in gnomAD (AC {ac}, AN {f.an}, grpmax AF {cutoffs_mod.decimal(gaf)} {ggrp or ''}, "
                                 f"homozygotes {f.homozygotes}).")
-    out.append(Criterion("PM2", pm2_strength, status, why + qc_note, [g.url, REF["PM2"]]))
+    out.append(Criterion("PM2", pm2_strength, status, why + qc_note,
+                         [g.url, REF["PM2"]] + ([] if vcep else [REF["GNOMAD_V4"]])))
 
     # BS2 pointer
     if g.found and f:
@@ -314,8 +381,8 @@ def _computational(cur, vcep) -> list[Criterion]:
 
     if ann.is_missense:
         # one parser for VCEP numbers, shared with the colour tiles (cutoffs.for_vcep)
-        v_pp3 = cut.revel.value if cut.revel.source != "lab default" else None
-        v_bp4 = cut.revel_bp4.value if cut.revel_bp4.source != "lab default" else None
+        v_pp3 = cut.revel.value if cut.revel.from_vcep else None
+        v_bp4 = cut.revel_bp4.value if cut.revel_bp4.from_vcep else None
         if v_pp3 is not None or v_bp4 is not None:
             p_str = (_vcep_strengths(vcep, "PP3") or ["Supporting"])[0]
             b_str = (_vcep_strengths(vcep, "BP4") or ["Supporting"])[0]
@@ -324,12 +391,9 @@ def _computational(cur, vcep) -> list[Criterion]:
             basis = f"VCEP REVEL cut-offs (PP3 ≥{v_pp3}, BP4 ≤{v_bp4})"
         else:
             pp3, bp4 = revel_strength(ann.revel)
-            if pp3 is None and ann.revel is not None and ann.revel >= cut.revel.value:
-                pp3 = "Supporting"
             pp3 = _strength_allowed(vcep, "PP3", pp3) if pp3 else None
             bp4 = _strength_allowed(vcep, "BP4", bp4) if bp4 else None
-            tiers = [(c, s) for c, s in REVEL_PP3 if s != "Supporting"] + [(cut.revel.value, "Supporting")]
-            basis = ("REVEL thresholds (PP3 " + ", ".join(f"≥{c:g} {s}" for c, s in tiers) +
+            basis = ("ClinGen calibrated REVEL thresholds (PP3 " + ", ".join(f"≥{c:g} {s}" for c, s in REVEL_PP3) +
                      "; BP4 " + ", ".join(f"≤{c} {s}" for c, s in REVEL_BP4) + ")")
         revel_txt = f"REVEL {ann.revel:.3f}" if ann.revel is not None else "REVEL n/a"
         if sp is not None and sp >= sp_cut and not pp3:
@@ -431,7 +495,33 @@ def _null_and_inframe(cur, vcep) -> list[Criterion]:
         out.append(Criterion("PVS1", strength, status, f"{', '.join(ann.consequences)}. {why} ({mech_txt}).",
                              [REF["PVS1"]]))
     else:
-        out.append(Criterion("PVS1", "Very Strong", NA, f"Not a predicted null variant ({', '.join(ann.consequences)})."))
+        sp = ann.spliceai_max
+        sp_cut = cutoffs_mod.for_vcep(vcep).spliceai
+        splice_region = {"splice_region_variant", "splice_donor_5th_base_variant", "splice_donor_region_variant",
+                         "splice_polypyrimidine_tract_variant"} & cons
+        if sp_cut.passes(sp) or splice_region:
+            basis = (f"SpliceAI max Δ {sp:.2f} ≥ {sp_cut.value:g} ({sp_cut.source})" if sp_cut.passes(sp) else
+                     f"{', '.join(sorted(splice_region))}" + (f", SpliceAI max Δ {sp:.2f}" if sp is not None else
+                                                               ", SpliceAI unavailable"))
+            out.append(Criterion("PVS1", "Very Strong", CONSIDER,
+                                 f"Splicing may be involved: {basis}. Follow the ClinGen splicing decision tree "
+                                 "(Walker 2023): PVS1 (RNA) needs RNA evidence or a confident prediction of the "
+                                 "outcome (exon skipping, frameshift, NMD); its strength depends on the predicted "
+                                 "effect. If PVS1 (RNA) is applied, do not also apply PP3. "
+                                 f"({mech_txt}).", [REF["PVS1"], REF["SPLICE"]]))
+        else:
+            out.append(Criterion("PVS1", "Very Strong", NA,
+                                 f"Not a predicted null variant ({', '.join(ann.consequences)}) and no predicted "
+                                 "splicing impact."))
+
+    # Without ClinGen validity, a VCEP or GeneReviews, loss of function is not an established mechanism: query PVS1.
+    if not (cur.validity or cur.vceps or cur.gene_reviews):
+        for c in out:
+            if c.code == "PVS1" and c.status in (MET, CONSIDER):
+                c.status = CONSIDER
+                c.warning = ("PVS1 queried: this gene has no ClinGen gene-disease validity curation, VCEP or "
+                             "GeneReviews chapter, so loss of function is not an established disease mechanism. "
+                             "Confirm it (case reports, haploinsufficiency, functional data) before applying PVS1.")
 
     if {"inframe_deletion", "inframe_insertion", "stop_lost"} & cons:
         out.append(Criterion("PM4", "Moderate", MET,

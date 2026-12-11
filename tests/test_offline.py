@@ -486,18 +486,20 @@ def test_transcript_summary_prefers_mane_then_clinvar():
 def test_lab_cutoffs_and_vcep_override():
     from claudecurate import cutoffs
     k = cutoffs.for_vcep(None)
-    assert (k.revel.value, k.spliceai.value, k.mis_z.value, k.pli.value) == (0.64, 0.2, 2.0, 0.1)
-    assert k.revel_tone(0.641)[0] == "pathogenic" and k.revel_tone(0.2)[0] == "benign"
+    assert (k.revel.value, k.spliceai.value, k.mis_z.value, k.pli.value) == (0.644, 0.2, 2.0, 0.1)
+    assert k.revel_tone(0.644)[0] == "pathogenic" and k.revel_tone(0.641)[0] == "neutral"
+    assert k.revel_tone(0.2)[0] == "benign" and "ClinGen" in k.revel.source
     assert k.revel_tone(0.5)[0] == "neutral" and k.tone(0.05, k.pli)[0] == "caution"
     vcep = cspec.VCEPSpec("GN999", "Test VCEP", "Released", "1.0", "", "1", ["GENE1"], [])
     vcep.criteria["PP3"] = cspec.CriterionSpec("PP3", "", {"Supporting": ("Applicable", "REVEL score ≥0.75")})
     k = cutoffs.for_vcep(vcep)
-    assert k.revel.value == 0.75 and "GN999" in k.revel.source and k.spliceai.source == "lab default"
+    assert k.revel.value == 0.75 and "GN999" in k.revel.source and k.spliceai.source == "ClinGen, Walker 2023" and k.revel.from_vcep
 
 
 def test_engine_uses_lab_cutoffs():
     a = acmg.assess(_cur(_ann(revel=0.641), _gnomad(found=False)))
-    assert by(a, "PP3")[0].status == "met"                       # 0.64 lab cut-off, not 0.644
+    assert by(a, "PP3")[0].status == "not met"                   # ClinGen cut-off is 0.644
+    assert by(acmg.assess(_cur(_ann(revel=0.644), _gnomad(found=False))), "PP3")[0].status == "met"
     gn = _gnomad(found=False)
     gn.constraint = {"mis_z": 2.5, "pli": 0.05}
     a = acmg.assess(_cur(_ann(), gn))
@@ -540,3 +542,67 @@ def test_case_reports_only_when_nothing_curated(monkeypatch):
     assert len(calls) == 1 and cr.total == 3
     assert [r.article.pmid for r in cr.patient_reports] == ["1"] and {r.article.pmid for r in cr.other} == {"2", "3"}
     assert cr.counts["De novo"] == 1 and "1 describes a patient" in cr.summary()[0]
+
+
+# ---- ClinGen generic frequency rules -----------------------------------------------------------------
+def test_generic_pm2_and_dependent_warnings():
+    rare = acmg.assess(_cur(_ann(), _gnomad(ac=1, faf=None)))           # one allele: FAF not calculable
+    assert by(rare, "PM2")[0].status == "met" and not by(rare, "PM2")[0].warning
+    cur = _cur(_ann(), _gnomad(ac=300, faf=0.0001))
+    a = acmg.assess(cur)
+    pm2 = by(a, "PM2")[0]
+    assert pm2.status == "not met" and "0.00001" in pm2.reasoning and pm2.warning
+    for code in ("PS4", "PS1", "PM5"):
+        for c in by(a, code):
+            if c.status in ("met", "consider"):
+                assert c.warning.startswith("PM2 not met")
+
+
+def test_ba1_clingen_exception_list():
+    gn = _gnomad(ac=90000, faf=0.12)
+    gn.caid = "CA113797"                                                # HFE p.His63Asp
+    cur = _cur(_ann(), gn)
+    cur.gene = "HFE"
+    ba1 = by(acmg.assess(cur), "BA1")[0]
+    assert ba1.status == "not met" and "exception list" in ba1.reasoning
+    gn.caid = "CA1"
+    assert by(acmg.assess(_cur(_ann(), gn)), "BA1")[0].status == "met"
+
+
+def test_pvs1_flags_splicing_and_queries_without_curation():
+    from claudecurate.sources.clingen import ValidityCuration
+    sp = _ann(consequences=["synonymous_variant"], revel=None, spliceai={"DS_AG": 0, "DS_AL": 0.45, "DS_DG": 0, "DS_DL": 0})
+    pvs1 = by(acmg.assess(_cur(sp, _gnomad(found=False))), "PVS1")[0]
+    assert pvs1.status == "consider" and "splicing decision tree" in pvs1.reasoning and not pvs1.warning
+    stop = _ann(consequences=["stop_gained"], exon="2/10", revel=None)
+    assert by(acmg.assess(_cur(stop, _gnomad(found=False))), "PVS1")[0].status == "met"
+    cur = _cur(stop, _gnomad(found=False))
+    cur.validity = []                                                  # no ClinGen, VCEP or GeneReviews
+    pvs1 = by(acmg.assess(cur), "PVS1")[0]
+    assert pvs1.status == "consider" and pvs1.warning.startswith("PVS1 queried")
+    cur.validity = [ValidityCuration("d", "MONDO:1", "AD", "Definitive", "GCEP", "SOP10", "2024", "")]
+    assert by(acmg.assess(cur), "PVS1")[0].status == "met"
+
+
+def test_gnomad_link_is_a_50bp_region():
+    gn = GnomadResult(variant_id="7-117559590-ATCT-A", found=True)
+    assert gn.region == "7-117559565-117559618"
+    assert gn.url == "https://gnomad.broadinstitute.org/region/7-117559565-117559618?dataset=gnomad_r4"
+
+
+def test_approximate_protein_position():
+    from claudecurate.sources.position import from_hgvsc
+    assert from_hgvsc("NM_1.1:c.1840+5G>A", 5038).residue == 614
+    assert from_hgvsc("NM_1.1:c.1841-12T>C", 5038).residue == 614
+    assert from_hgvsc("NM_1.1:c.-44_-41dup", 5038).residue == 1
+    assert from_hgvsc("NM_1.1:c.*120A>G", 5038).residue == 5038
+
+
+def test_approximate_position_from_genome(monkeypatch):
+    from claudecurate.sources import position
+    tx = {"is_canonical": 1, "id": "ENST1", "strand": -1, "Translation": {"start": 1000, "end": 1299},
+          "Exon": [{"start": 1000, "end": 1099}, {"start": 1200, "end": 1299}]}
+    monkeypatch.setattr(position, "get_json", lambda url, params=None: {"seq_region_name": "1", "Transcript": [tx]})
+    a = position.from_genome("G", "1", 1150, 100)          # intron, minus strand: nearer exon 1 edge 1099 / exon 2 1200
+    assert a.residue in (34, 33) and "ENST1" in a.how     # 1200 is cds 100 -> codon 34
+    assert position.from_genome("G", "1", 1299, 100).residue == 1   # first coding base on the minus strand

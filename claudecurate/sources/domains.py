@@ -23,6 +23,7 @@ from ..http import SourceError, get_json
 from .clinvar import MissenseMap
 from .insilico import AA3, Annotation
 from .ncbi import Article, esearch, fetch_articles
+from .position import ApproxPosition
 
 INTERPRO = "https://www.ebi.ac.uk/interpro/api"
 
@@ -113,6 +114,11 @@ class DomainAnalysis:
     window_blb: list[str] = field(default_factory=list)
     gene_papers: int = 0
     notes: list[str] = field(default_factory=list)
+    position_note: str = ""                # set when the position is approximate (no protein change)
+
+    @property
+    def approximate(self) -> bool:
+        return bool(self.position_note)
 
     @property
     def category_counts(self) -> dict[str, int]:
@@ -128,6 +134,9 @@ class DomainAnalysis:
         pos = self.variant_pos
         if pos is None:
             return ["No protein position for this variant, so it cannot be placed in a domain."]
+        if self.position_note:
+            lines.append(f"Approximate position (no protein change): {self.position_note}. Domain placement is a "
+                         "guide only.")
         if self.focus:
             lines.append(f"Residue {pos} lies in " + "; ".join(
                 f"{d.label} {d.span} ({d.source}{' ' + d.accession if d.source == 'Pfam' else ''})"
@@ -268,7 +277,7 @@ def _query(gene: str, terms: list[str]) -> str:
 
 def analyse(gene: str, accession: str, sequence: str, protein_name: str, regions: list[dict],
             ann: Annotation | None, missense: MissenseMap | None, focus_papers: int = 20,
-            window: int = 15) -> DomainAnalysis:
+            window: int = 15, approx: "ApproxPosition | None" = None) -> DomainAnalysis:
     notes = []
     try:
         pfam = pfam_domains(accession)
@@ -277,6 +286,8 @@ def analyse(gene: str, accession: str, sequence: str, protein_name: str, regions
         notes.append(f"InterPro/Pfam unavailable ({e}); domains are from UniProt only.")
     domains = _merge(pfam, uniprot_domains(regions, accession))
     pos = ann.protein_pos if ann else None
+    if not pos and approx:
+        pos = approx.residue
     length = len(sequence)
 
     # place the variant
@@ -319,7 +330,9 @@ def analyse(gene: str, accession: str, sequence: str, protein_name: str, regions
         d.too_general = bool(gene_papers and d.pubmed_count > 0.3 * gene_papers and d.pubmed_count > 50)
 
     analysis = DomainAnalysis(accession, length, pos, domains, focus, nearest, missense=missense, window=window,
-                              window_plp=win_plp, window_blb=win_blb, gene_papers=gene_papers, notes=notes)
+                              window_plp=win_plp, window_blb=win_blb, gene_papers=gene_papers, notes=notes,
+                              position_note=approx.how if (approx and pos == approx.residue and not
+                                                           (ann and ann.protein_pos)) else "")
 
     # close reading of the variant's domain(s): papers found three ways
     target = focus or ([nearest] if nearest else [])

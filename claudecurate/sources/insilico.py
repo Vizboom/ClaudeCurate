@@ -178,7 +178,7 @@ def _pick(data, gene: str | None) -> Annotation:
 # REVEL: Pejaver et al. 2022, Am J Hum Genet, PMID 36413997.
 REVEL_PP3 = [(0.932, "Strong"), (0.773, "Moderate"), (0.644, "Supporting")]
 REVEL_BP4 = [(0.016, "Strong"), (0.183, "Moderate"), (0.290, "Supporting")]
-# SpliceAI: Walker et al. 2023, Am J Hum Genet, PMID 37536282 (ClinGen SVI Splicing Subgroup).
+# SpliceAI: Walker et al. 2023, Am J Hum Genet, PMID 37352859 (ClinGen SVI Splicing Subgroup).
 SPLICEAI_PP3 = 0.20
 SPLICEAI_BP4 = 0.10
 

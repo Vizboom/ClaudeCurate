@@ -108,7 +108,8 @@ def _evidence(cur: Curation, a: Assessment) -> dict:
                        for i in cur.literature if i.mentions_variant][:40],
         "engine": {
             "notes": a.notes,
-            "criteria": [{"code": c.label, "status": c.status, "reasoning": c.reasoning, "refs": c.refs}
+            "criteria": [{"code": c.label, "status": c.status, "reasoning": c.reasoning, "refs": c.refs,
+                          "warning": c.warning}
                          for c in a.criteria],
         },
     }

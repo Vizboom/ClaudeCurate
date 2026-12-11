@@ -126,7 +126,8 @@ def render(cur: Curation, a: Assessment | None = None, narrative: str | None = N
     L.append("\n## 6. Population data (gnomAD v4)")
     gn = cur.gnomad
     if gn:
-        L.append(f"[gnomAD]({gn.url}){f' (ClinGen allele {gn.caid})' if gn.caid else ''}  ")
+        L.append(f"[gnomAD region {gn.region} (±25 bp)]({gn.url}) · [variant page]({gn.variant_url})"
+                 f"{f' (ClinGen allele {gn.caid})' if gn.caid else ''}  ")
         if gn.found:
             L.append("| Dataset | AC | AN | AF | Homozygotes | Groupmax AF | Groupmax FAF95 | Filters |\n"
                      "|---|---|---|---|---|---|---|---|")
@@ -244,7 +245,9 @@ def render(cur: Curation, a: Assessment | None = None, narrative: str | None = N
         L.append("\n| Criterion | Status | Reasoning | References |\n|---|---|---|---|")
         order = {"met": 0, "consider": 1, "not met": 2, "not applicable": 3}
         for c in sorted(a.criteria, key=lambda c: order.get(c.status, 4)):
-            L.append(f"| {c.label} | {c.status} | {_esc(c.reasoning)} | {_esc(', '.join(c.refs))} |")
+            warn = f"**WARNING: {_esc(c.warning)}** " if c.warning else ""
+            L.append(f"| {'⚠ ' if c.warning else ''}{c.label} | {c.status} | {warn}{_esc(c.reasoning)} | "
+                     f"{_esc(', '.join(c.refs))} |")
     if narrative:
         L.append("\n## Claude's curation summary\n")
         L.append(narrative)

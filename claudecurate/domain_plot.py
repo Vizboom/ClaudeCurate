@@ -55,6 +55,15 @@ def _lanes(domains: list[Domain], length: int) -> list[tuple[Domain, int]]:
     return out
 
 
+def variant_label(ann) -> str:
+    """p. if there is a protein change, else the c. change (for intronic / UTR variants)."""
+    if not ann:
+        return ""
+    if ann.hgvsp and ann.protein_pos:
+        return ann.hgvsp.split(":")[-1]
+    return ann.hgvsc.split(":")[-1] if ann.hgvsc else ""
+
+
 def render(dm: DomainAnalysis, gene: str, variant_label: str = "", dpi: int = 200) -> bytes:
     length = dm.length or max((d.end for d in dm.domains), default=1)
     placed = _lanes(shown_domains(dm), length)
@@ -99,12 +108,15 @@ def render(dm: DomainAnalysis, gene: str, variant_label: str = "", dpi: int = 20
     pos = dm.variant_pos
     if pos:
         top = 1.15
-        ax.vlines(pos, -0.32, top, color=TEXT, linewidth=1.6, zorder=5)
+        ax.vlines(pos, -0.32, top, color=TEXT, linewidth=1.6, zorder=5,
+                  linestyles="dashed" if dm.approximate else "solid")
         ax.plot([pos], [top], marker="o", markersize=7, color=TEXT, markeredgecolor="white", markeredgewidth=1.5,
                 zorder=6)
         frac = pos / length
         ha = "left" if frac < 0.15 else "right" if frac > 0.85 else "center"
         label = variant_label or f"residue {pos}"
+        if dm.approximate:
+            label = f"{variant_label + ' ' if variant_label else ''}≈ residue {pos} (approximate)"
         ax.text(pos, top + 0.22, label, ha=ha, va="bottom", fontsize=8.5, color=TEXT, fontweight="bold", zorder=6)
 
     # ends
