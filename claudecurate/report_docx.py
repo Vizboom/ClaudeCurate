@@ -199,6 +199,8 @@ def build(cur: Curation, a: Assessment | None = None, narrative: str | None = No
         p = doc.add_paragraph()
         p.add_run("Sources that could not be reached: ").bold = True
         p.add_run("; ".join(f"{k}: {e}" for k, e in cur.errors.items()))
+    for k, n in getattr(cur, "notes", {}).items():
+        doc.add_paragraph(f"Backup source used for {k}: {n}").runs[0].italic = True
 
     # Summary box first: what most readers want
     if a:
@@ -420,10 +422,19 @@ def _protein(doc, cur):
 
 def _domains(doc, cur):
     dm = cur.domains
-    doc.add_heading("Domains and their literature", level=2)
+    doc.add_heading("Domains", level=2)
     if not dm:
         doc.add_paragraph("The domain analysis could not be run" + (f" ({cur.errors['domains']})" if cur.errors.get("domains") else "") + ".")
         return
+    if dm.domains:
+        try:
+            from . import domain_plot
+            label = cur.annotation.hgvsp.split(":")[-1] if cur.annotation and cur.annotation.hgvsp else ""
+            doc.add_picture(io.BytesIO(domain_plot.render(dm, cur.gene, label)), width=Cm(16.5))
+            doc.add_paragraph("Coloured boxes are Pfam/UniProt domains; the outlined box is the variant's domain. "
+                              "Ticks show ClinVar missense variants: P/LP above the protein, B/LB below.").runs[0].italic = True
+        except Exception as e:  # the picture is optional
+            doc.add_paragraph(f"The domain graph could not be drawn ({type(e).__name__}).")
     for line in dm.summary():
         doc.add_paragraph(line, style="List Bullet")
     for n in dm.notes:

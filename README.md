@@ -160,6 +160,10 @@ For local use only, `CLAUDECURATE_AUTH=off streamlit run app.py` skips sign-in a
 
 ## Domains and their literature (step 8)
 
+A small graph of the protein comes first: Pfam/UniProt domains in colour, the variant marked with its
+protein change, and ClinVar missense variants as ticks (P/LP above, B/LB below). The same picture goes into
+the Word report. The domain table and the literature sit in expanders below it.
+
 * **Domain map.** Pfam domains from InterPro, plus UniProt's named features: interaction regions, motifs and
   transmembrane helices.
 * **ClinVar counts per domain.** For each domain: its ClinVar P/LP and B/LB missense variants, and the P/LP
@@ -176,6 +180,14 @@ For local use only, `CLAUDECURATE_AUTH=off streamlit run app.py` skips sign-in a
   checked against the protein sequence.
 * **Feeds PM1.** When no VCEP PM1 rule places the residue, these counts become a PM1 "consider" note. A VCEP that
   does not use PM1 is respected.
+
+## Backup sources
+
+Shared cloud hosts are sometimes rate-limited or blocked by Ensembl or NCBI. If Ensembl VEP fails, the
+in-silico step falls back to myvariant.info (dbNSFP: REVEL, AlphaMissense, CADD, BayesDel; snpEff:
+consequence). If the ClinVar lookup fails, ClinVar is read from myvariant.info at condition (RCV) level,
+without individual submitters. A yellow note says whenever a backup was used. There is no backup for
+SpliceAI or LOVD. Settings → Check connections tests every source, the backup included.
 
 ## How the criteria are suggested
 

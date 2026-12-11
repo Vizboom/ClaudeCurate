@@ -34,6 +34,8 @@ def render(cur: Curation, a: Assessment | None = None, narrative: str | None = N
         L.append(f"**Variant:** {v.label}" + (f" (lifted from {v.lifted_from})" if v.lifted_from else ""))
     if cur.errors:
         L.append("\n**Sources that could not be reached:** " + "; ".join(f"{k}: {e}" for k, e in cur.errors.items()))
+    for k, n in getattr(cur, "notes", {}).items():
+        L.append(f"\n*Backup source used for {k}: {n}*")
 
     # 1. Gene
     g = cur.gene_summary
@@ -155,7 +157,7 @@ def render(cur: Curation, a: Assessment | None = None, narrative: str | None = N
 
     dm = cur.domains
     if dm:
-        L.append("\n### Domains and their literature")
+        L.append("\n### Domains")
         L += [f"- {line}" for line in dm.summary()]
         L.append("\n| Domain | Source | Residues | ClinVar P/LP | ClinVar B/LB | Enrichment | PubMed |\n|---|---|---|---|---|---|---|")
         for d in dm.domains:

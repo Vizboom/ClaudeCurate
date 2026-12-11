@@ -4,3 +4,4 @@ requests>=2.31
 streamlit[auth]>=1.68,<1.69
 python-docx>=1.1
 anthropic>=1.0
+matplotlib>=3.8

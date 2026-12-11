@@ -8,6 +8,7 @@ from typing import Any, Callable
 from .sources import (clingen, clinvar, cspec, genereviews, gnomad, insilico, literature, lovd, panelapp,
                       protein)
 from .sources import domains as domains_mod
+from .sources import myvariant
 from .variant import Variant, parse_variant
 
 
@@ -51,6 +52,7 @@ class Curation:
     mastermind_pmids: list[str] = field(default_factory=list)
     literature: list[literature.LiteratureItem] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)
+    notes: dict[str, str] = field(default_factory=dict)   # e.g. "a backup source was used"
 
     # ---- helpers -----------------------------------------------------------------------------
     def _run(self, step: str, fn: Callable[[], Any]) -> Any:
@@ -63,6 +65,20 @@ class Curation:
         except Exception as e:  # every source is optional; record and carry on
             self.errors[step] = f"{e.__class__.__name__}: {e}"
             return None
+
+    def _with_backup(self, step: str, primary: Callable[[], Any], backup: Callable[[], Any], note: str) -> Any:
+        """Run the main source; if it fails, try the backup and say so."""
+        self.notes.pop(step, None)
+        result = self._run(step, primary)
+        if step not in self.errors:
+            return result
+        first = self.errors.pop(step)
+        result = self._run(step, backup)
+        if step in self.errors:
+            self.errors[step] = f"{first}. The backup source failed too: {self.errors[step]}"
+            return None
+        self.notes[step] = f"{first}. {note}"
+        return result
 
     def _need_variant(self, step: str) -> bool:
         if self.variant:
@@ -142,7 +158,12 @@ class Curation:
 
     def step_insilico(self) -> None:
         if self._need_variant("insilico"):
-            self.annotation = self._run("insilico", lambda: insilico.annotate(self.variant, self.gene))
+            self.annotation = self._with_backup(
+                "insilico", lambda: insilico.annotate(self.variant, self.gene),
+                lambda: myvariant.annotation(self.variant, self.gene),
+                "Scores below come from the backup source myvariant.info (dbNSFP: REVEL, AlphaMissense, CADD; snpEff "
+                "for the consequence). SpliceAI is not available from it: check splicing at "
+                "https://spliceailookup.broadinstitute.org.")
 
     def step_protein(self) -> None:
         self.protein = self._run("protein", lambda: protein.protein_context(self.gene, self.annotation))
@@ -161,7 +182,11 @@ class Curation:
     def step_databases(self) -> None:
         if not self._need_variant("clinvar"):
             return
-        self.clinvar = self._run("clinvar", lambda: clinvar.records_for(self.variant)) or []
+        self.clinvar = self._with_backup(
+            "clinvar", lambda: clinvar.records_for(self.variant),
+            lambda: myvariant.clinvar_records(self.variant),
+            "ClinVar below comes from the backup source myvariant.info: one row per condition (RCV) with its "
+            "classification, review status and number of submitters, but not the individual submissions.") or []
         if self.annotation and self.annotation.protein_short:
             own = {r.variation_id for r in self.clinvar}
             codon = self._run("clinvar_codon", lambda: clinvar.same_codon(

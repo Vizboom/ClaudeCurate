@@ -9,7 +9,7 @@ from claudecurate.curation import Curation, _words
 from claudecurate.sources import clinvar, cspec, literature, panelapp
 from claudecurate.sources.gnomad import Frequencies, GnomadResult
 from claudecurate.sources.insilico import Annotation, revel_strength
-from claudecurate.variant import parse_variant
+from claudecurate.variant import Variant, parse_variant
 
 
 @pytest.fixture(autouse=True)
@@ -409,3 +409,61 @@ def test_domain_analysis_places_variant_and_counts_clinvar(monkeypatch):
     cur.domains = dm
     pm1 = by(acmg.assess(cur), "PM1")[0]
     assert pm1.status == "consider" and "hotspot without benign variation" in pm1.reasoning
+
+
+# ---- backup sources and the domain graph -------------------------------------------------------------
+def test_myvariant_ids():
+    from claudecurate.sources.myvariant import hgvs_id
+    assert hgvs_id(Variant("19", 38457545, "C", "T", "GRCh38", "")) == "chr19:g.38457545C>T"
+    assert hgvs_id(Variant("7", 117559590, "ATCT", "A", "GRCh38", "")) == "chr7:g.117559591_117559593del"
+    assert hgvs_id(Variant("1", 100, "A", "AGG", "GRCh38", "")) == "chr1:g.100_101insGG"
+    assert hgvs_id(Variant("1", 100, "AC", "GT", "GRCh38", "")) == "chr1:g.100_101delinsGT"
+
+
+MV = {"dbnsfp": {"aa": {"ref": "R", "alt": "C", "pos": [614]}, "revel": {"score": [0.927]},
+                 "alphamissense": {"score": [0.96], "pred": ["P"]}, "cadd": {"phred": 25.9}},
+      "snpeff": {"ann": [{"genename": "RYR1", "feature_id": "NM_000540.2", "effect": "missense_variant",
+                          "hgvs_c": "c.1840C>T", "hgvs_p": "p.Arg614Cys", "rank": "17", "total": "106"}]},
+      "clinvar": {"variant_id": 12968, "hgvs": {"coding": ["NM_000540.3:c.1840C>T"]},
+                  "rcv": [{"accession": "RCV1", "clinical_significance": "Pathogenic", "number_submitters": 3,
+                           "review_status": "reviewed by expert panel", "conditions": {"name": "MHS"}},
+                          {"accession": "RCV2", "clinical_significance": "drug response", "conditions": {"name": "x"}},
+                          {"accession": "RCV3", "clinical_significance": "Likely pathogenic", "number_submitters": 1,
+                           "review_status": "criteria provided, single submitter", "conditions": {"name": "CCD"}}]}}
+
+
+def test_myvariant_annotation_and_clinvar():
+    from claudecurate.sources import myvariant
+    v = Variant("19", 38457545, "C", "T", "GRCh38", "")
+    a = myvariant.annotation(v, "RYR1", MV)
+    assert a.transcript == "NM_000540.3" and a.hgvsp == "p.Arg614Cys" and a.protein_pos == 614
+    assert (a.revel, a.alphamissense, a.alphamissense_class, a.cadd_phred) == (0.927, 0.96, "likely_pathogenic", 25.9)
+    assert a.consequences == ["missense_variant"] and a.exon == "17/106" and a.spliceai == {}
+    (r,) = myvariant.clinvar_records(v, MV)
+    assert r.aggregate == "Pathogenic for 1 of 2 conditions (also: 1 Likely pathogenic)"
+    assert r.review_status == "reviewed by expert panel" and len(r.submissions) == 3
+
+
+def test_backup_used_only_when_primary_fails():
+    from claudecurate.curation import Curation
+    c = Curation(gene="RYR1")
+    assert c._with_backup("x", lambda: 1, lambda: 2, "backup") == 1 and "x" not in c.notes
+
+    def boom():
+        raise RuntimeError("Ensembl is not answering")
+    assert c._with_backup("x", boom, lambda: 2, "Used the backup.") == 2
+    assert "x" not in c.errors and c.notes["x"].endswith("Used the backup.")
+    assert c._with_backup("x", boom, boom, "n") is None and "backup source failed too" in c.errors["x"]
+
+
+def test_domain_plot_draws_png():
+    from claudecurate import domain_plot
+    from claudecurate.sources.clinvar import MissenseMap
+    from claudecurate.sources.domains import Domain, DomainAnalysis
+    doms = [Domain("RIH domain", "Pfam", "PF1", 443, 635), Domain("SPRY domain", "Pfam", "PF2", 660, 794),
+            Domain("Transmembrane", "UniProt", "Transmembrane", 4500, 4520)]
+    doms[0].contains_variant = True
+    dm = DomainAnalysis(accession="P1", length=5038, variant_pos=614, domains=doms, focus=[doms[0]], nearest=None,
+                        missense=MissenseMap("NM_1", [(614, "R614H", "P/LP"), (700, "A700V", "B/LB")], {}))
+    png = domain_plot.render(dm, "RYR1", "p.Arg614Cys", dpi=60)
+    assert png.startswith(b"\x89PNG")

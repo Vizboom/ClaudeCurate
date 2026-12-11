@@ -18,7 +18,7 @@ privacy.silence()  # before anything else: no log line or traceback may carry th
 
 import streamlit as st  # noqa: E402
 
-from claudecurate import acmg, report_docx
+from claudecurate import acmg, domain_plot, report_docx
 from claudecurate.auth import require_invited_user  # noqa: E402
 from claudecurate.config import ENABLE_HGMD_MASTERMIND
 from claudecurate.curation import Curation
@@ -43,10 +43,16 @@ def pm_links(pmids) -> str:
     return ", ".join(f"[{p}](https://pubmed.ncbi.nlm.nih.gov/{p}/)" for p in pmids) or "none"
 
 
+STEP_NAMES = {"insilico": "Ensembl VEP", "clinvar": "ClinVar", "clinvar_codon": "ClinVar same-codon search",
+              "lovd": "LOVD", "gnomad": "gnomAD", "domains": "Domain analysis", "domains_clinvar": "ClinVar domain map"}
+
+
 def show_error(cur: Curation, *steps: str) -> None:
     for s in steps:
         if s in cur.errors:
-            st.error(f"{s}: {cur.errors[s]}")
+            st.error(f"{STEP_NAMES.get(s, s)}: {cur.errors[s]}")
+        if s in getattr(cur, "notes", {}):
+            st.warning(f"{STEP_NAMES.get(s, s)}: {cur.notes[s]}")
 
 
 def wipe_curation() -> None:
@@ -355,10 +361,19 @@ if p:
             st.markdown(f"- [{a.citation}]({a.url})")
 
 # ---- 8b. domains ---------------------------------------------------------------------------------
-st.subheader("Domains and their literature")
+st.subheader("Domains")
 show_error(cur, "domains", "domains_clinvar")
 dm = cur.domains
 if dm:
+    if dm.domains:
+        try:
+            st.image(domain_plot.render(dm, cur.gene, (cur.annotation.hgvsp.split(":")[-1]
+                                                       if cur.annotation and cur.annotation.hgvsp else "")),
+                     width="stretch")
+            st.caption("Coloured boxes are Pfam/UniProt domains; the black outline marks the variant's domain. "
+                       "Ticks show ClinVar missense variants: P/LP above the protein, B/LB below.")
+        except Exception as e:  # the picture is optional; never fail the page over it
+            st.caption(f"The domain graph could not be drawn ({type(e).__name__}).")
     for line in dm.summary():
         st.markdown(f"- {line}")
     for n in dm.notes:
@@ -371,44 +386,46 @@ if dm:
             + ("; capped at 1,500 per class" if m.capped else "")
             + ". Enrichment = P/LP per residue in the domain ÷ P/LP per residue across the protein. "
               "VCEP PM1 rules take precedence over these counts.")
-    st.markdown("**All domains along the protein**")
-    st.dataframe(
-        [{"": "📍" if d.contains_variant else "", "Domain": d.label, "Source": d.source,
-          "Residues": d.span, "ClinVar P/LP": len(d.plp), "ClinVar B/LB": len(d.blb),
-          "P/LP enrichment": round(d.enrichment, 1) if d.enrichment is not None else None,
-          "PubMed papers": ("too general" if d.too_general else d.pubmed_count),
-          "Search": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote(d.pubmed_query)}" if d.pubmed_query else None,
-          "Link": d.url} for d in dm.domains],
-        hide_index=True, use_container_width=True,
-        column_config={"Search": st.column_config.LinkColumn(display_text="PubMed"),
-                       "Link": st.column_config.LinkColumn(display_text="source"),
-                       "P/LP enrichment": st.column_config.NumberColumn(format="%.1f×")})
-    target = dm.focus or ([dm.nearest] if dm.nearest else [])
-    if target:
-        title = " + ".join(d.label for d in target)
-        st.markdown(f"**Literature on the variant's domain: {title}**" if dm.focus
-                    else f"**Literature on the nearest domain: {title}**")
-        for d in target:
-            if d.plp or d.blb:
-                st.markdown(f"*{d.label}* ClinVar P/LP: {', '.join(d.plp) or 'none'}  \n"
-                            f"*{d.label}* ClinVar B/LB: {', '.join(d.blb) or 'none'}")
-        if dm.focus_queries:
-            st.markdown("Found in PubMed " + "; ".join(
-                f"[{n} by {label}](https://pubmed.ncbi.nlm.nih.gov/?term={quote(q)})" for label, q, n in dm.focus_queries))
-        if dm.category_counts:
-            st.markdown("**What the papers cover:** " + " · ".join(f"{k} {v}" for k, v in dm.category_counts.items()))
-        if dm.literature_residues:
-            st.markdown("**Residues in this domain reported in these papers:** " + ", ".join(
-                f"{r} ({pm_links(sorted(set(pm))[:3])})" for r, pm in sorted(
-                    dm.literature_residues.items(), key=lambda kv: int(re.sub(r"\D", "", kv[0]) or 0))))
+    with st.expander(f"Domain table ({len(dm.domains)})"):
         st.dataframe(
-            [{"Names variant": "✅" if x.names_variant else "", "Year": x.article.year, "Title": x.article.title,
-              "Covers": ", ".join(x.categories), "Residues": ", ".join(x.residues),
-              "Key sentence": x.key_sentence, "Found by": ", ".join(x.found_by), "PubMed": x.article.url}
-             for x in dm.focus_papers],
+            [{"": "📍" if d.contains_variant else "", "Domain": d.label, "Source": d.source,
+              "Residues": d.span, "ClinVar P/LP": len(d.plp), "ClinVar B/LB": len(d.blb),
+              "P/LP enrichment": round(d.enrichment, 1) if d.enrichment is not None else None,
+              "PubMed papers": ("too general" if d.too_general else d.pubmed_count),
+              "Search": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote(d.pubmed_query)}" if d.pubmed_query else None,
+              "Link": d.url} for d in dm.domains],
             hide_index=True, use_container_width=True,
-            column_config={"PubMed": st.column_config.LinkColumn(display_text="open"),
-                           "Key sentence": st.column_config.TextColumn(width="large")})
+            column_config={"Search": st.column_config.LinkColumn(display_text="PubMed"),
+                           "Link": st.column_config.LinkColumn(display_text="source"),
+                           "P/LP enrichment": st.column_config.NumberColumn(format="%.1f×")})
+    with st.expander("Domain literature"):
+        target = dm.focus or ([dm.nearest] if dm.nearest else [])
+        if target:
+            title = " + ".join(d.label for d in target)
+            st.markdown(f"**Literature on the variant's domain: {title}**" if dm.focus
+                        else f"**Literature on the nearest domain: {title}**")
+            for d in target:
+                if d.plp or d.blb:
+                    st.markdown(f"*{d.label}* ClinVar P/LP: {', '.join(d.plp) or 'none'}  \n"
+                                f"*{d.label}* ClinVar B/LB: {', '.join(d.blb) or 'none'}")
+            if dm.focus_queries:
+                st.markdown("Found in PubMed " + "; ".join(
+                    f"[{n} by {label}](https://pubmed.ncbi.nlm.nih.gov/?term={quote(q)})" for label, q, n in dm.focus_queries))
+            if dm.category_counts:
+                st.markdown("**What the papers cover:** " + " · ".join(f"{k} {v}" for k, v in dm.category_counts.items()))
+            if dm.literature_residues:
+                st.markdown("**Residues in this domain reported in these papers:** " + ", ".join(
+                    f"{r} ({pm_links(sorted(set(pm))[:3])})" for r, pm in sorted(
+                        dm.literature_residues.items(), key=lambda kv: int(re.sub(r"\D", "", kv[0]) or 0))))
+            st.dataframe(
+                [{"Names variant": "✅" if x.names_variant else "", "Year": x.article.year, "Title": x.article.title,
+                  "Covers": ", ".join(x.categories), "Residues": ", ".join(x.residues),
+                  "Key sentence": x.key_sentence, "Found by": ", ".join(x.found_by), "PubMed": x.article.url}
+                 for x in dm.focus_papers],
+                hide_index=True, use_container_width=True,
+                column_config={"PubMed": st.column_config.LinkColumn(display_text="open"),
+                               "Key sentence": st.column_config.TextColumn(width="large")})
+
 
 # ---- 9. databases --------------------------------------------------------------------------------
 st.header("9 · ClinVar, LOVD and same-codon variants")
