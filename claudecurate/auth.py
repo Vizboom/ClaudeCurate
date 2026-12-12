@@ -64,9 +64,11 @@ def require_invited_user() -> str | None:
     if not st.user.is_logged_in:
         st.title("🧬 ClaudeCurate")
         st.markdown("Access is by invitation. Sign in with the email address you were invited with.")
-        if st.query_params:  # opened from a link: sign-in cannot carry the variant through, so say so and drop it
+        if st.query_params:
             st.query_params.clear()
-            st.info("You opened a curation link. Sign in, then click the link again to start it.")
+        # Opened from a curation link: sign-in cannot carry it through. Wipe it in the browser and say so.
+        from .link import SIGNIN_JS
+        st.components.v2.component("claudecurate_link_signin", js=SIGNIN_JS)(key="link_signin")
         st.button("Sign in", type="primary", on_click=st.login, args=(provider,) if provider else ())
         st.stop()
 

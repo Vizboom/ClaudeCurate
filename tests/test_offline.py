@@ -655,3 +655,10 @@ def test_read_link():
     assert read_link({"gene": "RYR1", "chrom": "chr19", "pos": "38457545", "ref": "C", "alt": "T",
                       "build": "hg19"}) == ("RYR1", "19-38457545-C-T", "GRCh37")
     assert read_link({"GENE": "CFTR", "hgvs": "NM_000492.4:c.1521_1523del"})[1] == "NM_000492.4:c.1521_1523del"
+
+
+def test_link_fragment():
+    from claudecurate.link import link_fragment, read_link
+    assert link_fragment(None) == {} and read_link(link_fragment("")) is None
+    f = link_fragment("gene=RYR1&variant=NM_000540.3%3Ac.1840C%3ET&assembly=hg19")
+    assert read_link(f) == ("RYR1", "NM_000540.3:c.1840C>T", "GRCh37")

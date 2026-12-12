@@ -87,17 +87,22 @@ The app reads a gene and variant from its link and starts straight away, so a co
 Google Sheets opens each variant in one click:
 
 ```
-https://claudecurate.streamlit.app/?gene=RYR1&variant=19-38457545-C-T
-https://claudecurate.streamlit.app/?gene=RYR1&chrom=19&pos=38457545&ref=C&alt=T&assembly=GRCh37
+https://claudecurate.streamlit.app/#gene=RYR1&variant=19-38457545-C-T
+https://claudecurate.streamlit.app/#gene=RYR1&chrom=19&pos=38457545&ref=C&alt=T&assembly=GRCh37
 ```
 
+* The details go after **`#`**, not `?`. Browsers never send the part after `#` to a web server, so the gene
+  and variant don't appear in any server, proxy or hosting access log. A few lines of JavaScript in the page
+  read them, remove them from the address bar and the history entry, and pass them to the app over its
+  websocket. Links that use `?` are refused with a message, because a `?` puts the variant in the request
+  line that servers log.
 * `variant` takes anything the input box takes (coordinates, HGVS, p. change, rsID); `chrom`, `pos`, `ref`,
   `alt` can be given instead. `assembly` (or `build`) accepts GRCh38/hg38 (the default) or GRCh37/hg19.
 * In Excel, with the gene in A2 and the variant in B2:
-  `=HYPERLINK("https://claudecurate.streamlit.app/?gene="&A2&"&variant="&ENCODEURL(B2),"Curate")`.
+  `=HYPERLINK("https://claudecurate.streamlit.app/#gene="&A2&"&variant="&ENCODEURL(B2),"Curate")`.
   `ENCODEURL` matters for HGVS (`>`), spaces and `:`.
-* The app clears the gene and variant from the address bar as soon as it has read them. The link itself
-  stays in your browser history and the spreadsheet, as any link you click does.
+* The link itself stays in the spreadsheet. If your organisation uses a link scanner in Office (such as
+  Microsoft Defender Safe Links), it may record the full link, `#` part included, when you click it.
 * Sign-in cannot carry a link through: if you are signed out, sign in, then click the link again.
 
 ## Privacy: a Word report, then nothing kept
@@ -132,15 +137,23 @@ The app keeps no record of what was curated.
   * the browser storage and the page held nothing;
   * the report link returned 404.
 
+  Re-tested after spreadsheet links were added: a curation started from a `#` link, through panel, VCEP
+  choice and download, plus a refused `?` link and an unreadable variant. No request to the server carried the
+  variant, the server printed only its start-up lines, and a search of every file changed on the machine during
+  the run found the variant nowhere.
+
   A deliberately crashing page with a marker in its error message leaked the marker five times into the log
   without silencing, and zero times with it.
 * **What the app cannot erase:**
   * The public services it queries see each request and may log it: PanelApp, ClinGen, NCBI, gnomAD, Ensembl,
     UniProt, ClinVar and LOVD.
   * The optional Claude summary sends the evidence to Anthropic, and the app warns you before it does.
+    Anthropic's API keeps inputs for a limited period under its data-retention policy unless your
+    organisation has a zero-data-retention agreement.
   * Your sign-in provider (Auth0) logs who signed in and when, but not what they curated.
   * Your hosting provider's access logs record that someone used the app. They don't record which variant,
-    because queries travel inside the app's websocket rather than in URLs.
+    because queries travel inside the app's websocket, and spreadsheet links carry it after `#`, which is
+    never sent to the server.
   * The report's download link appears once in those access logs, as a random hash that can't be turned back
     into the variant, and it stops working after 20 seconds.
   * Python can't securely overwrite memory. Erased data is released for reuse, not scrubbed.

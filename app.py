@@ -22,9 +22,12 @@ from claudecurate import acmg, cutoffs, domain_plot, report_docx
 from claudecurate.auth import require_invited_user  # noqa: E402
 from claudecurate.config import ENABLE_HGMD_MASTERMIND
 from claudecurate.curation import Curation
-from claudecurate.link import read_link
+from claudecurate.link import LINK_JS, link_fragment, read_link
 from claudecurate.curation import _predicted as predicted_p
 from claudecurate.sources.literature import HGMD_CLASSES
+
+
+link_reader = st.components.v2.component("claudecurate_link", js=LINK_JS)
 
 
 @st.cache_data(ttl=300, show_spinner="Checking the data sources…")
@@ -117,10 +120,19 @@ def wipe_curation() -> None:
 nonce = st.session_state.setdefault("form_nonce", 0)
 
 # ---- link-in: start a curation from a URL, e.g. a HYPERLINK in a spreadsheet ----------------------
-# ?gene=RYR1&variant=19-38457545-C-T[&assembly=GRCh37], or chrom/pos/ref/alt in place of variant.
-link = read_link(st.query_params)
+# https://…/#gene=RYR1&variant=19-38457545-C-T[&assembly=GRCh37]. The part after "#" never leaves the
+# browser in an HTTP request, so no server, proxy or access log sees it; a few lines of JavaScript read
+# it, wipe it from the address bar and hand it to this script over the app's websocket.
+if st.query_params:
+    # "?gene=…" links put the variant in the request line, which hosting proxies can log. Refuse them.
+    had_variant = read_link(st.query_params) is not None
+    st.query_params.clear()
+    if had_variant:
+        st.warning("This link puts the variant after “?”, where web servers can log it, so it was ignored. "
+                   "Use “#” instead, e.g. …streamlit.app/#gene=RYR1&variant=19-38457545-C-T.")
+link_raw = link_reader(key="link_reader", on_link_change=lambda: None)
+link = read_link(link_fragment(getattr(link_raw, "link", None)))
 if link:
-    st.query_params.clear()  # take the gene and variant out of the address bar at once
     wipe_curation()
     nonce = st.session_state.form_nonce
     st.session_state[f"w_gene_{nonce}"], st.session_state[f"w_var_{nonce}"], st.session_state[f"w_asm_{nonce}"] = link
