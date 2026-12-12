@@ -22,8 +22,16 @@ from claudecurate import acmg, cutoffs, domain_plot, report_docx
 from claudecurate.auth import require_invited_user  # noqa: E402
 from claudecurate.config import ENABLE_HGMD_MASTERMIND
 from claudecurate.curation import Curation
+from claudecurate.link import read_link
 from claudecurate.curation import _predicted as predicted_p
 from claudecurate.sources.literature import HGMD_CLASSES
+
+
+@st.cache_data(ttl=300, show_spinner="Checking the data sources…")
+def source_status():
+    """One small request per data source, shared by all users and refreshed every five minutes."""
+    from claudecurate.status import check_all
+    return check_all()
 
 
 README_SKIP = ("Running it", "Invite-only access", "Tests")  # set-up notes for whoever hosts the app
@@ -63,7 +71,7 @@ def build_id() -> str:
     except OSError:
         return "unknown"
 
-st.set_page_config(page_title="ClaudeCurate", page_icon="🧬", layout="wide")
+st.set_page_config(page_title="ClaudeCurate", page_icon="🧬", layout="wide", initial_sidebar_state="expanded")
 
 user_email = require_invited_user()  # stops here unless the visitor is signed in and on the invite list
 
@@ -108,6 +116,16 @@ def wipe_curation() -> None:
 
 nonce = st.session_state.setdefault("form_nonce", 0)
 
+# ---- link-in: start a curation from a URL, e.g. a HYPERLINK in a spreadsheet ----------------------
+# ?gene=RYR1&variant=19-38457545-C-T[&assembly=GRCh37], or chrom/pos/ref/alt in place of variant.
+link = read_link(st.query_params)
+if link:
+    st.query_params.clear()  # take the gene and variant out of the address bar at once
+    wipe_curation()
+    nonce = st.session_state.form_nonce
+    st.session_state[f"w_gene_{nonce}"], st.session_state[f"w_var_{nonce}"], st.session_state[f"w_asm_{nonce}"] = link
+    st.session_state.link_start = True
+
 # ---- sidebar: input ------------------------------------------------------------------------------
 with st.sidebar:
     st.title("🧬 ClaudeCurate")
@@ -123,23 +141,28 @@ with st.sidebar:
         assembly = st.radio("Coordinates", ["GRCh38", "GRCh37"], horizontal=True, key=f"w_asm_{nonce}",
                             help="Only matters for chromosome-position input; HGVS and rsIDs are resolved directly.")
         start = st.form_submit_button("Start curation", type="primary", use_container_width=True)
+    start = start or st.session_state.pop("link_start", False)
     if st.session_state.get("cur"):
         st.button("Clear curation", on_click=wipe_curation, use_container_width=True,
                   help="Erase this curation from the session without downloading the report")
-    with st.expander("Settings"):
-        ncbi_key = st.text_input("NCBI API key (optional, faster)", type="password", key="w_ncbi", autocomplete="off",
-                                 help="Can also be set for everyone in the app's secrets as [ncbi] api_key")
-        if ncbi_key:
-            os.environ["NCBI_API_KEY"] = ncbi_key
-        st.caption("Nothing about your queries is stored or logged. Each curation is held only in this "
-                   "session's memory and is erased when you download the report, press Clear, or close the tab.")
-        if st.button("Check connections", use_container_width=True,
-                     help="Tests every data source with a fixed public variant (CFTR p.Phe508del), never yours."):
-            from claudecurate.diagnostics import run_checks
-            with st.spinner("Testing each data source…"):
-                st.session_state.checks = run_checks()
-        for c in st.session_state.get("checks", []):
-            st.markdown(f"{'✅' if c.ok else '❌'} **{c.service}** · {c.seconds}s  \n{c.detail}")
+    st.caption("Nothing about your queries is stored or logged. Each curation is held only in this "
+               "session's memory and is erased when you download the report, press Clear, or close the tab.")
+    st.markdown("**Data sources**")
+    for c in source_status():
+        icon = "✅" if c.ok and c.detail == "up" else ("🟡" if c.ok else "❌")
+        st.markdown(f"<div style='font-size:0.85rem;line-height:1.5'>{icon} {c.service} "
+                    f"<span style='color:#6b6b6b'>· {c.detail}, {c.seconds}s</span></div>", unsafe_allow_html=True)
+    b1, b2 = st.columns(2)
+    if b1.button("Refresh status", use_container_width=True):
+        source_status.clear()
+        st.rerun()
+    if b2.button("Full test", use_container_width=True,
+                 help="Runs the real lookups with a fixed public variant (CFTR p.Phe508del), never yours. Slower."):
+        from claudecurate.diagnostics import run_checks
+        with st.spinner("Testing each data source…"):
+            st.session_state.checks = run_checks()
+    for c in st.session_state.get("checks", []):
+        st.markdown(f"{'✅' if c.ok else '❌'} **{c.service}** · {c.seconds}s  \n{c.detail}")
     if user_email:
         st.caption(f"Signed in as {user_email}")
         st.button("Sign out", on_click=st.logout)

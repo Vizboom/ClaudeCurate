@@ -49,8 +49,10 @@ Processing:
   start, with a hint, rather than giving empty gnomAD, ClinVar and in-silico results.
 * Indels are left-aligned the way gnomAD and ClinVar store them.
 
-**Settings → Check connections** tests every data source from the server with a fixed public variant
-(CFTR p.Phe508del), never yours. Use it if a section comes back empty on a hosted copy.
+The sidebar shows whether each data source is answering: one small fixed request per source (a ping, an empty
+query, one public record), shared by all users and refreshed every five minutes or on **Refresh status**.
+**Full test** runs the real lookups with a fixed public variant (CFTR p.Phe508del), never yours; use it if a
+section comes back empty on a hosted copy. The NCBI API key is set in the app's secrets, not on the page.
 
 ### Command line
 
@@ -78,6 +80,25 @@ Other options: `--assembly GRCh37`, `--vcep GN012`, `--claude`.
 | `ant auth login` or `ANTHROPIC_API_KEY` | Enables the Claude-written curation summary in step 11. |
 | `CLAUDECURATE_AUTH=off` | Skips sign-in (local use only). |
 | `CLAUDECURATE_ENABLE_HGMD_MASTERMIND=1` | Turns the dormant HGMD / Mastermind input back on (see below). |
+
+## Opening a curation from a spreadsheet
+
+The app reads a gene and variant from its link and starts straight away, so a column of links in Excel or
+Google Sheets opens each variant in one click:
+
+```
+https://claudecurate.streamlit.app/?gene=RYR1&variant=19-38457545-C-T
+https://claudecurate.streamlit.app/?gene=RYR1&chrom=19&pos=38457545&ref=C&alt=T&assembly=GRCh37
+```
+
+* `variant` takes anything the input box takes (coordinates, HGVS, p. change, rsID); `chrom`, `pos`, `ref`,
+  `alt` can be given instead. `assembly` (or `build`) accepts GRCh38/hg38 (the default) or GRCh37/hg19.
+* In Excel, with the gene in A2 and the variant in B2:
+  `=HYPERLINK("https://claudecurate.streamlit.app/?gene="&A2&"&variant="&ENCODEURL(B2),"Curate")`.
+  `ENCODEURL` matters for HGVS (`>`), spaces and `:`.
+* The app clears the gene and variant from the address bar as soon as it has read them. The link itself
+  stays in your browser history and the spreadsheet, as any link you click does.
+* Sign-in cannot carry a link through: if you are signed out, sign in, then click the link again.
 
 ## Privacy: a Word report, then nothing kept
 
@@ -233,7 +254,7 @@ Shared cloud hosts are sometimes rate-limited or blocked by Ensembl or NCBI. If 
 in-silico step falls back to myvariant.info (dbNSFP: REVEL, AlphaMissense, CADD, BayesDel; snpEff:
 consequence). If the ClinVar lookup fails, ClinVar is read from myvariant.info at condition (RCV) level,
 without individual submitters. A yellow note says whenever a backup was used. There is no backup for
-SpliceAI or LOVD. Settings → Check connections tests every source, the backup included.
+SpliceAI or LOVD. **Full test** in the sidebar tests every source, the backup included.
 
 ## How the criteria are suggested
 

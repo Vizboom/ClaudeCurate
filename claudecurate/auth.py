@@ -64,6 +64,9 @@ def require_invited_user() -> str | None:
     if not st.user.is_logged_in:
         st.title("🧬 ClaudeCurate")
         st.markdown("Access is by invitation. Sign in with the email address you were invited with.")
+        if st.query_params:  # opened from a link: sign-in cannot carry the variant through, so say so and drop it
+            st.query_params.clear()
+            st.info("You opened a curation link. Sign in, then click the link again to start it.")
         st.button("Sign in", type="primary", on_click=st.login, args=(provider,) if provider else ())
         st.stop()
 

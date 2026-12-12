@@ -646,3 +646,12 @@ def test_vcep_suggested_from_panel_and_needs_choice(monkeypatch):
     assert ranked[0].vcep.svi_id == "GN012" and "hyperthermia" in ranked[0].reason
     cur.choose_vcep("GN150")
     assert cur.vcep.svi_id == "GN150" and not cur.needs_vcep_choice
+
+
+def test_read_link():
+    from claudecurate.link import read_link
+    assert read_link({}) is None
+    assert read_link({"gene": "ryr1", "variant": " 19-38457545-C-T "}) == ("RYR1", "19-38457545-C-T", "GRCh38")
+    assert read_link({"gene": "RYR1", "chrom": "chr19", "pos": "38457545", "ref": "C", "alt": "T",
+                      "build": "hg19"}) == ("RYR1", "19-38457545-C-T", "GRCh37")
+    assert read_link({"GENE": "CFTR", "hgvs": "NM_000492.4:c.1521_1523del"})[1] == "NM_000492.4:c.1521_1523del"
