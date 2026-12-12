@@ -25,6 +25,27 @@ from claudecurate.curation import Curation
 from claudecurate.curation import _predicted as predicted_p
 from claudecurate.sources.literature import HGMD_CLASSES
 
+
+@st.cache_resource
+def build_id() -> str:
+    """The commit this copy of the app runs, read from .git, so a stale deployment is easy to spot."""
+    from pathlib import Path
+    git = Path(__file__).resolve().parent / ".git"
+    try:
+        head = (git / "HEAD").read_text().strip()
+        if head.startswith("ref: "):
+            ref = head[5:]
+            f = git / ref
+            if f.exists():
+                return f.read_text().strip()[:7]
+            for line in (git / "packed-refs").read_text().splitlines():
+                if line.endswith(" " + ref):
+                    return line[:7]
+            return "unknown"
+        return head[:7]
+    except OSError:
+        return "unknown"
+
 st.set_page_config(page_title="ClaudeCurate", page_icon="🧬", layout="wide")
 
 user_email = require_invited_user()  # stops here unless the visitor is signed in and on the invite list
@@ -105,6 +126,7 @@ with st.sidebar:
     if user_email:
         st.caption(f"Signed in as {user_email}")
         st.button("Sign out", on_click=st.logout)
+    st.caption(f"Build {build_id()}")
 
 if start:
     if not gene or not variant:
