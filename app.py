@@ -259,9 +259,28 @@ if cur.vceps:
                         for n, d in zip(cur.vcep_disease_names(v), v.diseases))
         return f"{v.svi_id} · {v.vcep} v{v.version} ({v.status}) · {dis}"
 
-    chosen = st.radio("Rule set used for the criteria (best match for the panel is preselected)", list(opts),
-                      format_func=vlabel, index=list(opts).index(cur.vcep.svi_id) if cur.vcep else 0)
-    cur.vcep = opts[chosen]
+    if len(opts) > 1:
+        ranked = cur.vcep_suggestions()
+        why = {m.vcep.svi_id: m.reason for m in ranked}
+        panel_name = cur.panel.entry.panel_name if cur.panel else "the chosen panel"
+        if cur.needs_vcep_choice:
+            st.warning(f"**{len(opts)} VCEP rule sets cover {cur.gene}, and their thresholds differ.** Choose the one "
+                       f"for the disease you are curating. Suggested from the PanelApp panel **{panel_name}**: "
+                       f"**{cur.vcep_suggested}** ({why.get(cur.vcep_suggested, '')}). The criteria and the report "
+                       "wait for your choice.")
+        with st.form("vcep_choice"):
+            order = [m.vcep.svi_id for m in ranked]
+            chosen = st.radio("Rule set used for the criteria", order,
+                              format_func=lambda i: ("⭐ Suggested · " if i == cur.vcep_suggested else "") + vlabel(i),
+                              captions=[why[i] for i in order],
+                              index=order.index(cur.vcep.svi_id) if cur.vcep else 0)
+            if st.form_submit_button("Use this rule set", type="primary"):
+                cur.choose_vcep(chosen)
+                st.rerun()
+        if not cur.needs_vcep_choice:
+            st.success(f"Using **{cur.vcep.svi_id}**, chosen by you"
+                       + (" (the suggested rule set)." if cur.vcep.svi_id == cur.vcep_suggested else
+                          f"; the suggestion was {cur.vcep_suggested}."))
     v = cur.vcep
     th = v.frequency_thresholds()
     st.markdown(f"[Open the {v.svi_id} specification]({v.url})" +
@@ -556,6 +575,10 @@ if items:
 
 # ---- 11. criteria --------------------------------------------------------------------------------
 st.header("11 · Suggested criteria")
+if cur.needs_vcep_choice:
+    st.info(f"Choose the VCEP rule set in section 4 first: {len(cur.vceps)} cover {cur.gene} and the criteria depend "
+            "on which one applies.")
+    st.stop()
 a = acmg.assess(cur)
 st.markdown(f"**Criteria met:** {a.summary_codes or 'none'}")
 for n in a.notes:

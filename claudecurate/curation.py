@@ -61,6 +61,31 @@ class TranscriptSummary:
 
 
 @dataclass
+class VcepMatch:
+    vcep: cspec.VCEPSpec
+    panel_words: list[str]          # shared with the panel name, disorders and phenotypes
+    description_words: list[str]    # shared with the panel description only
+    moi_match: bool
+
+    @property
+    def score(self) -> int:
+        return 2 * len(self.panel_words) + len(self.description_words)
+
+    @property
+    def reason(self) -> str:
+        bits = []
+        if self.panel_words:
+            bits.append("panel shares " + ", ".join(self.panel_words))
+        if self.description_words:
+            bits.append("panel description shares " + ", ".join(self.description_words))
+        if not bits:
+            bits.append("no disease words in common with the panel")
+        if self.moi_match:
+            bits.append("inheritance matches")
+        return "; ".join(bits)
+
+
+@dataclass
 class Curation:
     gene: str
     variant: Variant | None = None
@@ -82,6 +107,9 @@ class Curation:
     literature: list[literature.LiteratureItem] = field(default_factory=list)
     case_reports: "case_reports_mod.CaseReportSummary | None" = None
     case_reports_reason: str = ""            # why the case-report scan did or did not run
+    vcep_confirmed: bool = False             # the curator chose the rule set (needed when several VCEPs apply)
+    vcep_suggested: str = ""                 # svi_id suggested from the PanelApp panel
+    panel_description: str = ""
     errors: dict[str, str] = field(default_factory=dict)
     notes: dict[str, str] = field(default_factory=dict)   # e.g. "a backup source was used"
 
@@ -164,38 +192,55 @@ class Curation:
         self.vceps = self._run("cspec", lambda: cspec.find_vceps(self.gene)) or []
         for v in self.vceps:
             self._run("cspec", lambda v=v: cspec.load_criteria(v))
+        if len(self.vceps) > 1 and self.panel and not self.panel_description:
+            self.panel_description = self._run(
+                "panel_description", lambda: panelapp.panel_description(self.panel.entry.panel_id)) or ""
+            self.errors.pop("panel_description", None)   # optional: the panel name still guides the suggestion
+        best = self.best_vcep()
+        self.vcep_suggested = best.svi_id if best else ""
         if self.vceps and not self.vcep:
-            self.vcep = self.best_vcep()
+            self.vcep = best
+        # one rule set needs no choice; several must be confirmed by the curator
+        self.vcep_confirmed = len(self.vceps) <= 1
+
+    def choose_vcep(self, svi_id: str) -> None:
+        self.vcep = next(v for v in self.vceps if v.svi_id == svi_id)
+        self.vcep_confirmed = True
+
+    @property
+    def needs_vcep_choice(self) -> bool:
+        return len(self.vceps) > 1 and not self.vcep_confirmed
 
     def vcep_disease_names(self, v: cspec.VCEPSpec) -> list[str]:
         """MONDO ids from CSpec, named via the ClinGen validity curations where possible."""
         names = {c.mondo: c.disease for c in self.validity}
         return [names.get(d["mondo"], d["mondo"]) for d in v.diseases]
 
-    def best_vcep(self) -> cspec.VCEPSpec | None:
-        """Pick the rule set that fits the chosen panel: disease overlap first, then inheritance.
+    def vcep_suggestions(self) -> list["VcepMatch"]:
+        """Rank the rule sets against the chosen PanelApp panel: its name, disorders and phenotypes count double,
+        its description once; then inheritance, then Released status.
 
-        A gene can have several VCEPs (RYR1: malignant hyperthermia vs congenital myopathy) whose
-        thresholds differ by orders of magnitude, so the disease context matters more than anything.
+        A gene can have several VCEPs (RYR1: malignant hyperthermia vs congenital myopathy) whose thresholds
+        differ by orders of magnitude, so the disease context matters more than anything.
         """
-        if not self.vceps:
-            return None
         moi_words = {"AD": "dominant", "AR": "recessive", "XL": "x-linked"}
         want = {moi_words[c] for c in self.inheritance if c in moi_words}
-        context = ""
+        core, desc = set(), set()
         if self.panel:
             e = self.panel.entry
-            context = " ".join([e.panel_name, *e.phenotypes, *e.relevant_disorders])
-        ctx_words = _words(context)
-
-        def score(v: cspec.VCEPSpec):
+            core = _words(" ".join([e.panel_name, *e.phenotypes, *e.relevant_disorders]))
+            desc = _words(self.panel_description) - core
+        out = []
+        for v in self.vceps:
             vwords = _words(" ".join([v.vcep.replace("Variant Curation Expert Panel", ""),
                                       *self.vcep_disease_names(v)]))
-            overlap = len(ctx_words & vwords)
             mois = " ".join(m for d in v.diseases for m in d["moi"]).lower()
-            moi_match = any(w in mois for w in want)
-            return (-overlap, v.status != "Released", not moi_match, v.svi_id)
-        return sorted(self.vceps, key=score)[0]
+            out.append(VcepMatch(v, sorted(core & vwords), sorted(desc & vwords), any(w in mois for w in want)))
+        return sorted(out, key=lambda m: (-m.score, m.vcep.status != "Released", not m.moi_match, m.vcep.svi_id))
+
+    def best_vcep(self) -> cspec.VCEPSpec | None:
+        ranked = self.vcep_suggestions()
+        return ranked[0].vcep if ranked else None
 
     def step_genereviews(self) -> None:
         self.gene_reviews = self._run("genereviews", lambda: genereviews.gene_reviews(self.gene)) or []

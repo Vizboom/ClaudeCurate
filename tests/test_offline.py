@@ -606,3 +606,24 @@ def test_approximate_position_from_genome(monkeypatch):
     a = position.from_genome("G", "1", 1150, 100)          # intron, minus strand: nearer exon 1 edge 1099 / exon 2 1200
     assert a.residue in (34, 33) and "ENST1" in a.how     # 1200 is cds 100 -> codon 34
     assert position.from_genome("G", "1", 1299, 100).residue == 1   # first coding base on the minus strand
+
+
+def test_vcep_suggested_from_panel_and_needs_choice(monkeypatch):
+    from claudecurate.sources import panelapp as pa
+    mh = cspec.VCEPSpec("GN012", "Malignant Hyperthermia Susceptibility Variant Curation Expert Panel", "Released",
+                        "1", "", "1", ["RYR1"], [{"mondo": "MONDO:0018493", "moi": []}])
+    cm = cspec.VCEPSpec("GN150", "Congenital Myopathies Variant Curation Expert Panel", "Released", "2", "", "1",
+                        ["RYR1"], [{"mondo": "MONDO:0019952", "moi": ["Autosomal dominant inheritance"]}])
+    monkeypatch.setattr(cspec, "find_vceps", lambda g: [cm, mh])
+    monkeypatch.setattr(cspec, "load_criteria", lambda v: None)
+    monkeypatch.setattr(pa, "panel_description", lambda pid: "Genes that cause malignant hyperthermia susceptibility.")
+    cur = Curation("RYR1")
+    entry = pa.PanelEntry("RYR1", 3378, "Malignant Hyperthermia Susceptibility", "", "Green", "MONOALLELIC", [], [],
+                          "", None, [], [], "1", ["Malignant hyperthermia"])
+    cur.panel = pa.PanelContext(entry=entry, reviews=[])
+    cur.step_vcep()
+    assert cur.vcep_suggested == "GN012" and cur.needs_vcep_choice
+    ranked = cur.vcep_suggestions()
+    assert ranked[0].vcep.svi_id == "GN012" and "hyperthermia" in ranked[0].reason
+    cur.choose_vcep("GN150")
+    assert cur.vcep.svi_id == "GN150" and not cur.needs_vcep_choice

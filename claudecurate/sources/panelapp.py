@@ -129,6 +129,11 @@ def gene_summary(symbol: str) -> GeneSummary:
     return summary
 
 
+def panel_description(panel_id: int) -> str:
+    """The panel's free-text description (what it is for), used to suggest a VCEP when several cover a gene."""
+    return (get_json(f"{BASE}/api/v1/panels/{panel_id}/").get("description") or "").strip()
+
+
 def panel_context(symbol: str, entry: PanelEntry) -> PanelContext:
     """Reviews for one gene on one panel: API evaluations merged with reviewer names and comments."""
     page = get_text(f"{BASE}/panels/{entry.panel_id}/gene/{symbol.upper()}/")

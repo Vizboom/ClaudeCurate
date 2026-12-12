@@ -245,8 +245,15 @@ def assess(cur: Curation, generic_bs1_ad: float = 0.001, generic_bs1_ar: float =
         others = ", ".join(f"{v.svi_id} ({v.vcep.replace(' Variant Curation Expert Panel', '')}, "
                            f"{'/'.join(m for d in v.diseases for m in d['moi']) or 'MOI not stated'})"
                            for v in cur.vceps if v is not vcep)
-        notes.append(f"WARNING: other VCEP rule sets also cover {cur.gene}: {others}. Thresholds differ between them; "
-                     "confirm the chosen rule set matches the disease you are curating against.")
+        if getattr(cur, "vcep_confirmed", False):
+            sug = cur.vcep_suggested
+            notes.append(f"{vcep.svi_id} was chosen by the curator from {len(cur.vceps)} VCEP rule sets"
+                         + (" (the one suggested from the PanelApp panel)" if sug == vcep.svi_id else
+                            f"; the suggestion from the PanelApp panel was {sug}") + f". Others: {others}.")
+        else:
+            notes.append(f"WARNING: {vcep.svi_id} was picked automatically from the PanelApp panel and has not been "
+                         f"confirmed; other VCEP rule sets also cover {cur.gene}: {others}. Thresholds differ between "
+                         "them; confirm the rule set matches the disease you are curating against.")
     result = Assessment(crits, vcep, notes)
     _conflict_notes(cur, result)
     return result

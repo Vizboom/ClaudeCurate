@@ -237,8 +237,15 @@ SpliceAI or LOVD. Settings → Check connections tests every source, the backup 
 
 * **VCEP first.** If CSpec has a rule set for the gene, its thresholds and applicability replace the defaults.
   A gene can have several VCEPs with very different thresholds (RYR1: malignant hyperthermia vs congenital
-  myopathy), so the rule set is matched to the chosen panel's disease and inheritance. You can override the
-  choice in step 4, and the tool warns when other rule sets exist.
+  myopathy), so when there is more than one the tool suggests one and asks you to choose:
+  * The suggestion scores the words each VCEP's disease shares with the PanelApp panel's name, disorders and
+    phenotypes (counted twice) and with the panel's description, then prefers a matching inheritance and a
+    Released rule set. Each option shows why it scored (e.g. "panel shares hyperthermia, malignant").
+  * In the app, step 4 lists the rule sets with the suggestion starred, and the criteria and report (step 11)
+    stay locked until you click **Use this rule set**.
+  * In the CLI, `--vcep GN012` picks one; otherwise it prompts, or, with no terminal, uses the suggestion.
+  * The report notes which rule set was used, whether you chose it, and what was suggested. An unconfirmed
+    pick is marked with a WARNING.
 * **Frequency:** BA1 / BS1 / PM2_Supporting from the joint grpmax FAF95, VCEP numbers where given (including
   their BA1 exclusion lists), else ClinGen SVI defaults.
 * **Computational:** REVEL bands from Pejaver et al. 2022 (PMID 36413997) or the VCEP's own REVEL cut-offs;

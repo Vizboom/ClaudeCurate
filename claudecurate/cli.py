@@ -78,7 +78,26 @@ def main(argv: list[str] | None = None) -> int:
     step("ClinGen gene validity", cur.step_validity)
     step("CSpec VCEP", cur.step_vcep)
     if args.vcep:
-        cur.vcep = next((v for v in cur.vceps if v.svi_id.upper() == args.vcep.upper()), cur.vcep)
+        match = next((v for v in cur.vceps if v.svi_id.upper() == args.vcep.upper()), None)
+        if not match:
+            print(f"No VCEP '{args.vcep}' for {cur.gene}: " + ", ".join(v.svi_id for v in cur.vceps), file=sys.stderr)
+            return 2
+        cur.choose_vcep(match.svi_id)
+    elif cur.needs_vcep_choice:
+        ranked = cur.vcep_suggestions()
+        print(f"\n{len(ranked)} VCEP rule sets cover {cur.gene}; their thresholds differ:", file=sys.stderr)
+        for m in ranked:
+            star = "*" if m.vcep.svi_id == cur.vcep_suggested else " "
+            print(f" {star} {m.vcep.svi_id}  {m.vcep.vcep}  ({m.reason})", file=sys.stderr)
+        if interactive:
+            ans = input(f"Rule set [{cur.vcep_suggested}]: ").strip().upper() or cur.vcep_suggested
+            if ans not in {m.vcep.svi_id for m in ranked}:
+                print(f"Unknown rule set '{ans}'.", file=sys.stderr)
+                return 2
+            cur.choose_vcep(ans)
+        else:
+            print(f"Using the suggestion {cur.vcep_suggested}; pass --vcep to choose. The report marks it as not "
+                  "confirmed.", file=sys.stderr)
     step("GeneReviews", cur.step_genereviews)
     step("gnomAD", cur.step_gnomad)
     step("VEP in silico", cur.step_insilico)
