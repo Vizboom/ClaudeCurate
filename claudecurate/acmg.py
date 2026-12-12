@@ -402,6 +402,12 @@ def _computational(cur, vcep) -> list[Criterion]:
             bp4 = _strength_allowed(vcep, "BP4", bp4) if bp4 else None
             basis = ("ClinGen calibrated REVEL thresholds (PP3 " + ", ".join(f"≥{c:g} {s}" for c, s in REVEL_PP3) +
                      "; BP4 " + ", ".join(f"≤{c} {s}" for c, s in REVEL_BP4) + ")")
+        capped = [f"{c}_{s}" for c, s in (("PP3", pp3), ("BP4", bp4)) if s and s != cutoffs_mod.INSILICO_MAX]
+        if capped:
+            pp3 = cutoffs_mod.INSILICO_MAX if pp3 else None
+            bp4 = cutoffs_mod.INSILICO_MAX if bp4 else None
+            basis += (f"; the score reaches {capped[0]}, but computational evidence is capped at "
+                      f"{cutoffs_mod.INSILICO_MAX} (lab policy)")
         revel_txt = f"REVEL {ann.revel:.3f}" if ann.revel is not None else "REVEL n/a"
         if sp is not None and sp >= sp_cut and not pp3:
             pp3 = "Supporting"

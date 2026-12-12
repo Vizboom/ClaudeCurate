@@ -392,14 +392,18 @@ if ann:
     i1, i2, i3, i4 = st.columns(4)
     i1.markdown(cutoffs.tile_html("REVEL", f"{ann.revel:.3f}" if ann.revel is not None else "n/a",
                                   *cut.revel_tone(ann.revel)), unsafe_allow_html=True)
-    i2.metric("AlphaMissense", f"{ann.alphamissense:.3f}" if ann.alphamissense is not None else "n/a",
-              ann.alphamissense_class or None, delta_color="off")
+    am_label = "AlphaMissense" + (f" ({ann.alphamissense_class.replace('_', ' ')})" if ann.alphamissense_class else "")
+    i2.markdown(cutoffs.tile_html(am_label, f"{ann.alphamissense:.3f}" if ann.alphamissense is not None else "n/a",
+                                  *cut.alphamissense_tone(ann.alphamissense)), unsafe_allow_html=True)
     i3.markdown(cutoffs.tile_html("SpliceAI max Δ", f"{ann.spliceai_max:.2f}" if ann.spliceai_max is not None
                                   else "n/a", *cut.spliceai_tone(ann.spliceai_max)), unsafe_allow_html=True)
-    i4.metric("CADD phred", ann.cadd_phred if ann.cadd_phred is not None else "n/a")
+    i4.markdown(cutoffs.tile_html("CADD phred", f"{ann.cadd_phred:g}" if ann.cadd_phred is not None else "n/a",
+                                  *cut.cadd_tone(ann.cadd_phred)), unsafe_allow_html=True)
     st.caption(f"SpliceAI detail: {ann.spliceai_summary}. Red: the value meets a pathogenic cut-off; green: a "
-               "benign one; amber: a caution; grey: no cut-off met. Cut-offs are ClinGen's (REVEL: Pejaver 2022, "
-               "PMID 36413997; SpliceAI: Walker 2023, PMID 37352859) unless the VCEP gives its own.")
+               "benign one; amber: a caution; grey: no cut-off met. Cut-offs are ClinGen's Supporting-level "
+               "calibrations (REVEL and CADD: Pejaver 2022, PMID 36413997; AlphaMissense: Bergquist 2025, "
+               "PMID 40084623; SpliceAI: Walker 2023, PMID 37352859) unless the VCEP gives its own. REVEL (or "
+               "SpliceAI) drives PP3/BP4, never above Supporting; AlphaMissense and CADD are shown for agreement.")
 
 # ---- 8. protein ----------------------------------------------------------------------------------
 st.header("8 · Protein function and domains")

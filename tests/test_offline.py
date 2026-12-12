@@ -135,9 +135,10 @@ def by(a, code):
 def test_absent_missense_high_revel():
     a = acmg.assess(_cur(_ann(revel=0.95), _gnomad(found=False)))
     assert by(a, "PM2")[0].status == "met" and by(a, "PM2")[0].strength == "Supporting"
-    assert by(a, "PP3")[0].status == "met" and by(a, "PP3")[0].strength == "Strong"
+    assert by(a, "PP3")[0].status == "met" and by(a, "PP3")[0].strength == "Supporting"
+    assert "capped at Supporting" in by(a, "PP3")[0].reasoning
     assert by(a, "BP4")[0].status == "not met"
-    assert a.points == 5 and a.classification == "Uncertain significance"
+    assert a.points == 2 and a.classification == "Uncertain significance"
 
 
 def test_common_variant_is_ba1():
@@ -154,6 +155,24 @@ def test_revel_bands():
     assert revel_strength(0.50) == (None, None)
     assert revel_strength(0.20) == (None, "Supporting")
     assert revel_strength(0.01) == (None, "Strong")
+
+
+def test_computational_capped_at_supporting():
+    for score, code in ((0.95, "PP3"), (0.01, "BP4")):
+        a = acmg.assess(_cur(_ann(revel=score), _gnomad(found=False)))
+        assert by(a, code)[0].status == "met" and by(a, code)[0].strength == "Supporting"
+        assert "capped at Supporting" in by(a, code)[0].reasoning
+
+
+def test_alphamissense_cadd_colours():
+    from claudecurate import cutoffs
+    k = cutoffs.for_vcep(None)
+    assert k.alphamissense_tone(0.95)[0] == cutoffs.PATHOGENIC
+    assert k.alphamissense_tone(0.10)[0] == cutoffs.BENIGN
+    assert k.alphamissense_tone(0.50)[0] == cutoffs.NEUTRAL
+    assert k.cadd_tone(30)[0] == cutoffs.PATHOGENIC
+    assert k.cadd_tone(15)[0] == cutoffs.BENIGN
+    assert k.cadd_tone(24)[0] == cutoffs.NEUTRAL
 
 
 def test_spliceai_blocks_bp4_for_missense():

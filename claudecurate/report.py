@@ -153,10 +153,13 @@ def render(cur: Curation, a: Assessment | None = None, narrative: str | None = N
         L.append(f"{ann.transcript}{' (MANE Select)' if ann.mane else ''}: {ann.hgvsc} {ann.hgvsp}; "
                  f"{', '.join(ann.consequences)}; exon {ann.exon or '-'} intron {ann.intron or '-'}\n")
         L.append("| Predictor | Score | Note |\n|---|---|---|")
-        L.append(f"| REVEL | {_fmt(ann.revel)} | {cutoffs.for_vcep(cur.vcep).revel_tone(ann.revel)[1]} |")
-        L.append(f"| AlphaMissense | {_fmt(ann.alphamissense)} | {ann.alphamissense_class or ''} |")
-        L.append(f"| SpliceAI | {_fmt(ann.spliceai_max)} | {ann.spliceai_summary} |")
-        L.append(f"| CADD (phred) | {_fmt(ann.cadd_phred)} | |")
+        cut = cutoffs.for_vcep(cur.vcep)
+        L.append(f"| REVEL | {_fmt(ann.revel)} | {cut.revel_tone(ann.revel)[1]} |")
+        L.append(f"| AlphaMissense | {_fmt(ann.alphamissense)} | {cut.alphamissense_tone(ann.alphamissense)[1]} "
+                 f"{ann.alphamissense_class or ''} |")
+        L.append(f"| SpliceAI | {_fmt(ann.spliceai_max)} | {cut.spliceai_tone(ann.spliceai_max)[1]}. "
+                 f"{ann.spliceai_summary} |")
+        L.append(f"| CADD (phred) | {_fmt(ann.cadd_phred)} | {cut.cadd_tone(ann.cadd_phred)[1]} |")
         L.append(f"| BayesDel addAF | {_fmt(ann.bayesdel)} | |")
 
     # 8. Protein

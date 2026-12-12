@@ -428,16 +428,20 @@ def _insilico(doc, cur):
                       f"{', '.join(ann.consequences)}; exon {ann.exon or '-'}, intron {ann.intron or '-'}")
     cut = cutoffs.for_vcep(cur.vcep)
     rt, st_ = cut.revel_tone(ann.revel), cut.spliceai_tone(ann.spliceai_max)
+    at, ct = cut.alphamissense_tone(ann.alphamissense), cut.cadd_tone(ann.cadd_phred)
+    am_class = f" ({ann.alphamissense_class})" if ann.alphamissense_class else ""
     t = _table(doc, ["Predictor", "Score", "Cut-off / note"], [
         ["REVEL", _fmt(ann.revel), rt[1]],
-        ["AlphaMissense", _fmt(ann.alphamissense), ann.alphamissense_class or ""],
+        ["AlphaMissense", _fmt(ann.alphamissense), at[1] + am_class],
         ["SpliceAI (max Δ)", _fmt(ann.spliceai_max), f"{st_[1]}. {ann.spliceai_summary}"],
-        ["CADD phred", _fmt(ann.cadd_phred), ""],
+        ["CADD phred", _fmt(ann.cadd_phred), ct[1]],
         ["BayesDel addAF", _fmt(ann.bayesdel), ""],
     ], [3.5, 2.5, 11.5])
-    _colour_rows(t, [rt[0], cutoffs.NEUTRAL, st_[0], cutoffs.NEUTRAL, cutoffs.NEUTRAL])
+    _colour_rows(t, [rt[0], at[0], st_[0], ct[0], cutoffs.NEUTRAL])
     doc.add_paragraph("Shading: red meets a pathogenic cut-off, green a benign one, amber a caution. Cut-offs are "
-                      "ClinGen's (REVEL: Pejaver 2022; SpliceAI: Walker 2023) unless the VCEP gives its own.").runs[0].italic = True
+                      "ClinGen's Supporting-level calibrations (REVEL and CADD: Pejaver 2022; AlphaMissense: "
+                      "Bergquist 2025; SpliceAI: Walker 2023) unless the VCEP gives its own. PP3/BP4 is never "
+                      "weighted above Supporting.").runs[0].italic = True
 
 
 def _protein(doc, cur):

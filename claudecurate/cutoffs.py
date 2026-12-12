@@ -1,6 +1,7 @@
 """Score cut-offs used to apply evidence, and the colour each value gets on screen and in the report.
 
-In-silico defaults follow ClinGen's general recommendations (Pejaver 2022 for REVEL, Walker 2023 for SpliceAI);
+In-silico defaults follow ClinGen's calibrations (Pejaver 2022 for REVEL and CADD, Bergquist 2025 for
+AlphaMissense, Walker 2023 for SpliceAI), at the Supporting level;
 the gene-constraint flags are the lab's own. A VCEP rule set that quotes its own number for a criterion replaces
 the default for that criterion. Every cut-off carries where it came from, so the page and the report can say so.
 """
@@ -16,6 +17,12 @@ REVEL_PP3 = 0.644         # REVEL ≥: PP3_Supporting; 0.773 Moderate, 0.932 Str
 REVEL_BP4 = 0.290         # REVEL ≤: BP4_Supporting; 0.183 Moderate, 0.016 Strong
 SPLICEAI_PP3 = 0.20       # SpliceAI max Δ ≥: PP3 (splicing) (Walker 2023, PMID 37352859)
 SPLICEAI_BP4 = 0.10       # SpliceAI max Δ ≤: BP4 / BP7, no splicing impact
+ALPHAMISSENSE_PP3 = 0.792 # AlphaMissense ≥: PP3_Supporting (Bergquist 2025, PMID 40084623, Table 1)
+ALPHAMISSENSE_BP4 = 0.169 # AlphaMissense ≤: BP4_Supporting
+CADD_PP3 = 25.3           # CADD phred ≥: PP3_Supporting (Pejaver 2022, Table 2)
+CADD_BP4 = 22.7           # CADD phred ≤: BP4_Supporting
+# Lab policy: computational evidence is never weighted above Supporting, whatever the calibration allows.
+INSILICO_MAX = "Supporting"
 CLINGEN_INSILICO = "ClinGen"
 # Lab defaults (gene constraint)
 MIS_Z = 2.0               # missense Z above: missense-constrained gene (PP2 to consider)
@@ -27,7 +34,7 @@ HEX = {PATHOGENIC: "F8D0CC", BENIGN: "CDEBD3", CAUTION: "FCE8C3", NEUTRAL: "EDED
 ST_COLOUR = {PATHOGENIC: "red", BENIGN: "green", CAUTION: "orange", NEUTRAL: "gray"}
 
 
-DEFAULT_SOURCES = ("lab default", "ClinGen, Pejaver 2022", "ClinGen, Walker 2023")
+DEFAULT_SOURCES = ("lab default", "ClinGen, Pejaver 2022", "ClinGen, Walker 2023", "ClinGen, Bergquist 2025")
 
 
 @dataclass
@@ -65,9 +72,14 @@ class Cutoffs:
     pli: Cutoff
     revel_bp4: Cutoff
     spliceai_bp4: Cutoff
+    alphamissense: Cutoff
+    alphamissense_bp4: Cutoff
+    cadd: Cutoff
+    cadd_bp4: Cutoff
 
     def all(self) -> list[Cutoff]:
-        return [self.revel, self.revel_bp4, self.spliceai, self.spliceai_bp4, self.mis_z, self.pli]
+        return [self.revel, self.revel_bp4, self.spliceai, self.spliceai_bp4, self.alphamissense,
+                self.alphamissense_bp4, self.cadd, self.cadd_bp4, self.mis_z, self.pli]
 
     @staticmethod
     def tone(x: float | None, up: Cutoff, down: Cutoff | None = None) -> tuple[str, str]:
@@ -85,6 +97,12 @@ class Cutoffs:
 
     def spliceai_tone(self, x):
         return self.tone(x, self.spliceai, self.spliceai_bp4)
+
+    def alphamissense_tone(self, x):
+        return self.tone(x, self.alphamissense, self.alphamissense_bp4)
+
+    def cadd_tone(self, x):
+        return self.tone(x, self.cadd, self.cadd_bp4)
 
 
 def _quoted(text: str, label: str, direction: str) -> float | None:
@@ -113,6 +131,10 @@ def for_vcep(vcep) -> Cutoffs:
     p, ps = pick(PLI_MAX, pvs1, r"pLI", "down", "lab default")
     rb, rbs = pick(REVEL_BP4, bp4, r"REVEL", "down", "ClinGen, Pejaver 2022")
     sb, sbs = pick(SPLICEAI_BP4, bp4, r"SpliceAI", "down", "ClinGen, Walker 2023")
+    a, as_ = pick(ALPHAMISSENSE_PP3, pp3, r"AlphaMissense", "up", "ClinGen, Bergquist 2025")
+    ab, abs_ = pick(ALPHAMISSENSE_BP4, bp4, r"AlphaMissense", "down", "ClinGen, Bergquist 2025")
+    c, cs = pick(CADD_PP3, pp3, r"CADD", "up", "ClinGen, Pejaver 2022")
+    cb, cbs = pick(CADD_BP4, bp4, r"CADD", "down", "ClinGen, Pejaver 2022")
     return Cutoffs(
         revel=Cutoff("REVEL", r, ">=", "PP3", PATHOGENIC, rs),
         spliceai=Cutoff("SpliceAI", s, ">=", "PP3 (splicing)", PATHOGENIC, ss),
@@ -120,6 +142,10 @@ def for_vcep(vcep) -> Cutoffs:
         pli=Cutoff("pLI", p, "<=", "LoF-tolerant: check mechanism before PVS1", CAUTION, ps),
         revel_bp4=Cutoff("REVEL", rb, "<=", "BP4", BENIGN, rbs),
         spliceai_bp4=Cutoff("SpliceAI", sb, "<=", "no splicing impact (BP4)", BENIGN, sbs),
+        alphamissense=Cutoff("AlphaMissense", a, ">=", "PP3 range", PATHOGENIC, as_),
+        alphamissense_bp4=Cutoff("AlphaMissense", ab, "<=", "BP4 range", BENIGN, abs_),
+        cadd=Cutoff("CADD", c, ">=", "PP3 range", PATHOGENIC, cs),
+        cadd_bp4=Cutoff("CADD", cb, "<=", "BP4 range", BENIGN, cbs),
     )
 
 

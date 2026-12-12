@@ -199,8 +199,10 @@ exists, or when one of the three could not be reached, because it costs extra Pu
 * Scores are coloured against the cut-offs the criteria use: red meets a pathogenic cut-off, green a benign
   one, amber a caution, grey none. In-silico cut-offs follow ClinGen's general recommendations
   ([ClinGen variant classification guidance](https://www.clinicalgenome.org/tools/clingen-variant-classification-guidance/)):
-  REVEL PP3 ≥0.644 / 0.773 / 0.932 (Supporting / Moderate / Strong) and BP4 ≤0.290 / 0.183 / 0.016
-  (Pejaver 2022, PMID 36413997); SpliceAI PP3 ≥0.2 and BP4 ≤0.1 (Walker 2023, PMID 37352859). Gene-constraint
+  REVEL PP3 ≥0.644, BP4 ≤0.290 and CADD PP3 ≥25.3, BP4 ≤22.7 (Pejaver 2022, PMID 36413997); AlphaMissense
+  PP3 ≥0.792, BP4 ≤0.169 (Bergquist 2025, PMID 40084623); SpliceAI PP3 ≥0.2 and BP4 ≤0.1 (Walker 2023,
+  PMID 37352859). PP3 and BP4 are never weighted above Supporting, even where a score reaches a Moderate or
+  Strong calibration or a VCEP allows more; the reasoning notes when a score was capped. Gene-constraint
   flags are lab defaults: missense Z >2 (PP2 to consider), pLI ≤0.1 (LoF-tolerant). A VCEP that gives its own
   number replaces the default, and the page names the source. All are in `claudecurate/cutoffs.py`.
 * Allele frequencies, groupmax AF and groupmax FAF95 are shown as decimals. Groupmax leaves out the
@@ -248,8 +250,9 @@ SpliceAI or LOVD. Settings → Check connections tests every source, the backup 
     pick is marked with a WARNING.
 * **Frequency:** BA1 / BS1 / PM2_Supporting from the joint grpmax FAF95, VCEP numbers where given (including
   their BA1 exclusion lists), else ClinGen SVI defaults.
-* **Computational:** REVEL bands from Pejaver et al. 2022 (PMID 36413997) or the VCEP's own REVEL cut-offs;
-  SpliceAI ≥ 0.2 / ≤ 0.1 from Walker et al. 2023 (PMID 37352859). AlphaMissense is shown for concordance.
+* **Computational:** REVEL at the Supporting cut-offs of Pejaver et al. 2022 (PMID 36413997) or the VCEP's own
+  REVEL cut-offs; SpliceAI ≥ 0.2 / ≤ 0.1 from Walker et al. 2023 (PMID 37352859). PP3 and BP4 are capped at
+  Supporting. AlphaMissense and CADD are coloured against their ClinGen calibrations for concordance only.
 * **PVS1:** NMD prediction from exon position, following Abou Tayoun et al. 2018 (PMID 30192042); canonical
   splice and start-loss variants are flagged for the decision tree.
 * **PM1** from VCEP residue ranges; **PS1 / PM5** from ClinVar variants at the same residue; **PM4**, **BP7**,
