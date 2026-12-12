@@ -116,9 +116,9 @@ def _evidence(cur: Curation, a: Assessment) -> dict:
 
 
 ZDR_SETTING = "CLAUDECURATE_ANTHROPIC_ZDR"
-ZDR_OFF_MESSAGE = ("Claude summary is switched off: it sends the variant to Anthropic, so it runs only once the "
-                   "Anthropic organisation whose key the app uses has zero data retention. When Anthropic has "
-                   f"confirmed ZDR, set {ZDR_SETTING} = \"true\" in the app's secrets (or environment).")
+RETENTION_URL = "https://platform.claude.com/docs/en/manage-claude/api-and-data-retention"
+SETUP_MESSAGE = ("Claude summary not set up: add ANTHROPIC_API_KEY at the top of the app's secrets (or run "
+                 "`ant auth login` locally), then reboot the app.")
 
 
 def zdr_confirmed() -> bool:
@@ -126,13 +126,21 @@ def zdr_confirmed() -> bool:
     return os.environ.get(ZDR_SETTING, "").strip().lower() in ("1", "true", "yes")
 
 
+def retention_note() -> str:
+    """What happens to the evidence at Anthropic, for the page, the CLI and the report."""
+    if zdr_confirmed():
+        return ("Sent to Anthropic's API under the organisation's zero-data-retention arrangement: Anthropic does "
+                "not store the evidence or the summary after replying, except where the law requires it or its "
+                "safety systems flag a request.")
+    return ("Zero data retention is not confirmed for this app's Anthropic organisation, so Anthropic's standard "
+            "commercial API retention applies to the evidence sent, including the variant. Set "
+            f"{ZDR_SETTING} = \"true\" once Anthropic confirms ZDR.")
+
+
 def narrative(cur: Curation, a: Assessment, client: anthropic.Anthropic | None = None) -> str:
-    if not zdr_confirmed():
-        return ZDR_OFF_MESSAGE
     if client is None:
         if not available():
-            return ("Claude summary unavailable: no Anthropic credentials. Run `ant auth login` "
-                    "or set ANTHROPIC_API_KEY.")
+            return SETUP_MESSAGE
         client = anthropic.Anthropic()
     payload = json.dumps(_evidence(cur, a), default=str, indent=1)
     try:

@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.add_argument("--hgmd", help="File with pasted HGMD rows (accession, class, PMIDs)")
         ap.add_argument("--mastermind-token", help="Mastermind API token")
         ap.add_argument("--mastermind-file", help="File with a pasted Mastermind export / PMID list")
-    ap.add_argument("--claude", action="store_true", help="Add a Claude-written summary (needs Anthropic credentials and CLAUDECURATE_ANTHROPIC_ZDR=true)")
+    ap.add_argument("--claude", action="store_true", help="Add a Claude-written summary (sends the evidence to Anthropic; needs Anthropic credentials)")
     ap.add_argument("-o", "--output",
                     help="Report file: .docx for Word (recommended) or .md for Markdown")
     args = ap.parse_args(argv)
@@ -115,11 +115,8 @@ def main(argv: list[str] | None = None) -> int:
     text = None
     if args.claude:
         from . import llm
-        if llm.zdr_confirmed():
-            print("… Claude summary", file=sys.stderr)
-            text = llm.narrative(cur, assessment)
-        else:
-            print(llm.ZDR_OFF_MESSAGE, file=sys.stderr)
+        print(f"… Claude summary. {llm.retention_note()}", file=sys.stderr)
+        text = llm.narrative(cur, assessment)
     out = Path(args.output)
     if out.suffix.lower() == ".md":
         out.write_text(report.render(cur, assessment, text))

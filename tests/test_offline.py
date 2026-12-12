@@ -695,7 +695,7 @@ def test_ptc_residue():
     assert ptc_residue(_ann(revel=0.5)) is None
 
 
-def test_claude_summary_needs_zdr_and_sends_only_zdr_features(monkeypatch):
+def test_claude_summary_sends_only_zdr_eligible_features(monkeypatch):
     from claudecurate import llm
     cur = _cur(_ann(), _gnomad())
     a = acmg.assess(cur)
@@ -719,8 +719,9 @@ def test_claude_summary_needs_zdr_and_sends_only_zdr_features(monkeypatch):
 
     client = type("C", (), {"messages": Messages()})()
     monkeypatch.delenv(llm.ZDR_SETTING, raising=False)
-    assert llm.narrative(cur, a, client) == llm.ZDR_OFF_MESSAGE and not sent   # nothing sent without ZDR
-    monkeypatch.setenv(llm.ZDR_SETTING, "true")
+    assert "not confirmed" in llm.retention_note()
     assert llm.narrative(cur, a, client).startswith("Summary.")
+    monkeypatch.setenv(llm.ZDR_SETTING, "true")
+    assert "zero-data-retention arrangement" in llm.retention_note()
     assert not {"betas", "fallbacks", "tools", "container", "mcp_servers"} & set(sent)
     assert sent["model"] == llm.MODEL and "fable" not in sent["model"] and "mythos" not in sent["model"]

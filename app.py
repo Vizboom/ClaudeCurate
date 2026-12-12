@@ -682,19 +682,23 @@ from claudecurate import llm  # noqa: E402  (imported late so the app runs witho
 
 st.divider()
 st.subheader("Report")
-if llm.available() and llm.zdr_confirmed():
-    if st.button("Add a reasoned summary written by Claude",
+if llm.available():
+    zdr = llm.zdr_confirmed()
+    agreed = True
+    if not zdr:
+        st.warning(llm.retention_note(), icon=":material/info:")
+        agreed = st.checkbox("I understand: send this curation's evidence, including the variant, to Anthropic",
+                             key="w_claude_ok")
+    if st.button("Add a reasoned summary written by Claude", disabled=not agreed,
                  help="Sends the collected evidence (including the variant) to the Anthropic API."):
         with st.spinner("Claude is reviewing the evidence…"):
             st.session_state.narrative = llm.narrative(cur, a)
-    st.caption("The summary sends this curation's evidence, including the variant, to Anthropic's API under the "
-               "organisation's zero-data-retention arrangement: Anthropic does not store it after replying, except "
-               "where the law requires or its safety systems flag a request.")
+    if zdr:
+        st.caption(llm.retention_note())
     if st.session_state.get("narrative"):
         st.markdown(st.session_state.narrative)
-elif llm.available():
-    st.caption(llm.ZDR_OFF_MESSAGE)
-
+else:
+    st.caption("A Claude-written summary of this evidence can be added here. " + llm.SETUP_MESSAGE)
 
 
 def make_report(cur=cur, a=a, narrative=st.session_state.get("narrative")) -> bytes:

@@ -249,6 +249,8 @@ def build(cur: Curation, a: Assessment | None = None, narrative: str | None = No
         _criteria(doc, a)
     if narrative:
         doc.add_heading("Claude's curation summary", level=1)
+        from .llm import retention_note
+        doc.add_paragraph(retention_note()).runs[0].italic = True
         _markdown(doc, narrative)
 
     buf = io.BytesIO()

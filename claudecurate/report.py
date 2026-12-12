@@ -252,6 +252,8 @@ def render(cur: Curation, a: Assessment | None = None, narrative: str | None = N
             L.append(f"| {'⚠ ' if c.warning else ''}{c.label} | {c.status} | {warn}{_esc(c.reasoning)} | "
                      f"{_esc(', '.join(c.refs))} |")
     if narrative:
+        from .llm import retention_note
         L.append("\n## Claude's curation summary\n")
+        L.append(f"*{retention_note()}*\n")
         L.append(narrative)
     return "\n".join(x for x in L if x is not None)
