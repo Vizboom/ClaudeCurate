@@ -26,6 +26,23 @@ from claudecurate.curation import _predicted as predicted_p
 from claudecurate.sources.literature import HGMD_CLASSES
 
 
+README_SKIP = ("Running it", "Invite-only access", "Tests")  # set-up notes for whoever hosts the app
+
+
+@st.cache_resource
+def readme_for_users() -> str:
+    """README.md without the hosting sections, for the start screen."""
+    from pathlib import Path
+    try:
+        text = (Path(__file__).resolve().parent / "README.md").read_text()
+    except OSError:
+        return "### Enter a gene and variant to begin"
+    parts = re.split(r"(?m)^(?=## )", text)
+    keep = [p for p in parts if not any(p.startswith(f"## {h}") for h in README_SKIP)]
+    text = re.sub(r"(?m)^## ", "#### ", "".join(keep))
+    return text.replace("# ClaudeCurate", "### About ClaudeCurate", 1)
+
+
 @st.cache_resource
 def build_id() -> str:
     """The commit this copy of the app runs, read from .git, so a stale deployment is easy to spot."""
@@ -150,21 +167,10 @@ cur: Curation | None = st.session_state.get("cur")
 if not cur:
     if st.session_state.get("wiped"):
         st.success("The curation has been erased from this session.")
-    st.markdown("### Enter a gene and variant to begin")
-    st.markdown(
-        "The curation runs in order:\n"
-        "1. Gene summary and **choose the PanelApp Australia panel** to curate against\n"
-        "2. Inheritance, phenotypes and reviewer comments for that panel\n"
-        "3. ClinGen gene-disease validity\n"
-        "4. ClinGen VCEP rule set (CSpec), used for the criteria\n"
-        "5. GeneReviews\n"
-        "6. gnomAD frequencies and constraint\n"
-        "7. REVEL, AlphaMissense and SpliceAI\n"
-        "8. Protein domains and function (UniProt, DECIPHER, PubMed)\n"
-        "9. ClinVar, LOVD and same-codon variants\n"
-        "10. Literature categorisation\n"
-        "11. Suggested criteria with reasoning and references, and the Word report"
-    )
+    # Start screen: the input panel takes the left half, the README the right half.
+    st.markdown("<style>section[data-testid='stSidebar']{width:50vw !important;min-width:50vw !important;"
+                "max-width:50vw !important}</style>", unsafe_allow_html=True)
+    st.markdown(readme_for_users())
     st.stop()
 
 if cur.variant:
