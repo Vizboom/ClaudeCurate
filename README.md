@@ -77,7 +77,8 @@ Other options: `--assembly GRCh37`, `--vcep GN012`, `--claude`.
 | Setting | What it does |
 |---|---|
 | `NCBI_API_KEY` or secrets `[ncbi] api_key` | Raises the NCBI rate limit from 3 to 10 requests/second. Recommended on shared hosting, where NCBI counts every app on the same IP address together. |
-| `ant auth login` or `ANTHROPIC_API_KEY` | Enables the Claude-written curation summary in step 11. |
+| `ant auth login` or `ANTHROPIC_API_KEY` | Anthropic credentials for the Claude-written curation summary in step 11. |
+| `CLAUDECURATE_ANTHROPIC_ZDR = "true"` | Switches that summary on. Set it only once Anthropic has confirmed zero data retention for the organisation that owns the key; without it, nothing is ever sent to Anthropic. On Streamlit Cloud, put both at the top of the secrets, above every `[section]`. |
 | `CLAUDECURATE_AUTH=off` | Skips sign-in (local use only). |
 | `CLAUDECURATE_ENABLE_HGMD_MASTERMIND=1` | Turns the dormant HGMD / Mastermind input back on (see below). |
 
@@ -147,9 +148,15 @@ The app keeps no record of what was curated.
 * **What the app cannot erase:**
   * The public services it queries see each request and may log it: PanelApp, ClinGen, NCBI, gnomAD, Ensembl,
     UniProt, ClinVar and LOVD.
-  * The optional Claude summary sends the evidence to Anthropic, and the app warns you before it does.
-    Anthropic's API keeps inputs for a limited period under its data-retention policy unless your
-    organisation has a zero-data-retention agreement.
+  * The optional Claude summary sends the evidence, including the variant, to Anthropic. It is off unless
+    `CLAUDECURATE_ANTHROPIC_ZDR` is set, which should be done only once Anthropic has put the key's
+    organisation on zero data retention (ZDR, arranged through Anthropic's sales team, per organisation).
+    The request uses only ZDR-eligible features (the Messages API with adaptive thinking and effort; no beta
+    features, files, batches or tools) and a model ZDR allows. Under ZDR, Anthropic stores neither the
+    evidence nor the summary after replying, except where the law requires it or its safety systems flag a
+    request (kept up to 2 years). See
+    [Anthropic's API and data retention page](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention).
+    Chatting with Claude on claude.ai is not covered by API ZDR, so don't paste patient variants there.
   * Your sign-in provider (Auth0) logs who signed in and when, but not what they curated.
   * Your hosting provider's access logs record that someone used the app. They don't record which variant,
     because queries travel inside the app's websocket, and spreadsheet links carry it after `#`, which is

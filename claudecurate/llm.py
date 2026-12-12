@@ -115,7 +115,20 @@ def _evidence(cur: Curation, a: Assessment) -> dict:
     }
 
 
+ZDR_SETTING = "CLAUDECURATE_ANTHROPIC_ZDR"
+ZDR_OFF_MESSAGE = ("Claude summary is switched off: it sends the variant to Anthropic, so it runs only once the "
+                   "Anthropic organisation whose key the app uses has zero data retention. When Anthropic has "
+                   f"confirmed ZDR, set {ZDR_SETTING} = \"true\" in the app's secrets (or environment).")
+
+
+def zdr_confirmed() -> bool:
+    """True when whoever runs the app has stated that the Anthropic organisation has zero data retention."""
+    return os.environ.get(ZDR_SETTING, "").strip().lower() in ("1", "true", "yes")
+
+
 def narrative(cur: Curation, a: Assessment, client: anthropic.Anthropic | None = None) -> str:
+    if not zdr_confirmed():
+        return ZDR_OFF_MESSAGE
     if client is None:
         if not available():
             return ("Claude summary unavailable: no Anthropic credentials. Run `ant auth login` "
@@ -123,11 +136,11 @@ def narrative(cur: Curation, a: Assessment, client: anthropic.Anthropic | None =
         client = anthropic.Anthropic()
     payload = json.dumps(_evidence(cur, a), default=str, indent=1)
     try:
-        with client.beta.messages.stream(
+        # Only features on Anthropic's zero-data-retention list: the Messages API, adaptive thinking and effort.
+        # No beta features (the server-side model fallback is not on that list), no files, batches or tools.
+        with client.messages.stream(
             model=MODEL,
             max_tokens=64000,
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
             thinking={"type": "adaptive"},
             output_config={"effort": "high"},
             system=SYSTEM,
