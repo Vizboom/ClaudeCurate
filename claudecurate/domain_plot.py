@@ -24,6 +24,8 @@ BACKBONE = "#e3e3e3"
 TEXT = "#191919"
 TEXT_2 = "#666666"
 PLP, BLB = "#6b6b6b", "#b0b0b0"
+NMD_ESCAPE = "#6f4e9c"     # muted purple: outside the domain palette, reads on white
+NMD_Y, NMD_H = -1.42, 0.16  # the NMD track, under the domains
 
 
 def family(d: Domain) -> str:
@@ -76,11 +78,29 @@ def render(dm: DomainAnalysis, gene: str, variant_label: str = "", dpi: int = 20
             fams.append(f)
     colour = {f: (SERIES[i] if i < len(SERIES) else OTHER) for i, f in enumerate(fams)}
 
-    fig, ax = plt.subplots(figsize=(10, 2.5 if two_lanes else 2.1), dpi=dpi)
+    nmd = dm.nmd
+    fig, ax = plt.subplots(figsize=(10, (2.5 if two_lanes else 2.1) + (0.3 if nmd else 0)), dpi=dpi)
     fig.patch.set_facecolor("white")
     ax.set_xlim(-length * 0.01, length * 1.01)
-    ax.set_ylim(-1.55, 2.1 if not two_lanes else 2.4)
+    bottom = -1.55 if not nmd else -1.95
+    ax.set_ylim(bottom, 2.1 if not two_lanes else 2.4)
     ax.axis("off")
+
+    # NMD track: where a premature stop escapes nonsense-mediated decay (scaled onto the UniProt length)
+    if nmd:
+        k = length / nmd.protein_length if nmd.protein_length else 1.0
+        ax.add_patch(plt.Rectangle((0, NMD_Y), length, NMD_H, facecolor=BACKBONE, edgecolor="none", zorder=2))
+        if nmd.start_proximal:
+            a, b = nmd.start_proximal
+            ax.add_patch(plt.Rectangle(((a - 1) * k, NMD_Y), max((b - a + 1) * k, length * 0.004), NMD_H,
+                                       facecolor="white", edgecolor=NMD_ESCAPE, hatch="////", linewidth=0.6,
+                                       zorder=3))
+        if nmd.escape:
+            a, b = nmd.escape
+            ax.add_patch(plt.Rectangle(((a - 1) * k, NMD_Y), max((b - a + 1) * k, length * 0.004), NMD_H,
+                                       facecolor=NMD_ESCAPE, edgecolor="white", linewidth=0.8, zorder=3))
+        ax.text(-length * 0.012, NMD_Y + NMD_H / 2, "NMD escape", ha="right", va="center", fontsize=6.5,
+                color=TEXT_2)
 
     # ClinVar missense ticks: P/LP above, B/LB below the protein
     m = dm.missense
@@ -110,6 +130,8 @@ def render(dm: DomainAnalysis, gene: str, variant_label: str = "", dpi: int = 20
         top = 1.15
         ax.vlines(pos, -0.32, top, color=TEXT, linewidth=1.6, zorder=5,
                   linestyles="dashed" if dm.approximate else "solid")
+        if nmd:  # a faint guide down to the NMD track, so it is clear which region the variant sits in
+            ax.vlines(pos, NMD_Y, -0.32, color=TEXT, linewidth=0.7, alpha=0.45, zorder=4, linestyles="dotted")
         ax.plot([pos], [top], marker="o", markersize=7, color=TEXT, markeredgecolor="white", markeredgewidth=1.5,
                 zorder=6)
         frac = pos / length
@@ -119,10 +141,19 @@ def render(dm: DomainAnalysis, gene: str, variant_label: str = "", dpi: int = 20
             label = f"{variant_label + ' ' if variant_label else ''}≈ residue {pos} (approximate)"
         ax.text(pos, top + 0.22, label, ha=ha, va="bottom", fontsize=8.5, color=TEXT, fontweight="bold", zorder=6)
 
+    # a frameshift's new stop codon lies downstream of the variant: mark it on the NMD track
+    if nmd and pos and dm.ptc and dm.ptc != pos:
+        k = length / nmd.protein_length if nmd.protein_length else 1.0
+        x = min(dm.ptc * k, length)
+        ax.plot([x], [NMD_Y + NMD_H / 2], marker="v", markersize=6, color=TEXT, markeredgecolor="white",
+                markeredgewidth=1, zorder=6)
+        ax.text(x, NMD_Y + NMD_H + 0.06, f"new stop {dm.ptc}", ha="right" if x > length * 0.9 else "center",
+                va="bottom", fontsize=6.3, color=TEXT, zorder=6)
+
     # ends
-    ax.text(0, -1.42 if not two_lanes else -1.5, "1", ha="left", va="center", fontsize=6.5, color=TEXT_2)
-    ax.text(length, -1.42 if not two_lanes else -1.5, f"{length} aa", ha="right", va="center", fontsize=6.5,
-            color=TEXT_2)
+    ends_y = (-1.42 if not two_lanes else -1.5) if not nmd else -1.82
+    ax.text(0, ends_y, "1", ha="left", va="center", fontsize=6.5, color=TEXT_2)
+    ax.text(length, ends_y, f"{length} aa", ha="right", va="center", fontsize=6.5, color=TEXT_2)
     ax.set_title(f"{gene} protein domains", loc="left", fontsize=9, color=TEXT, pad=2)
 
     # legend: one swatch per family, the variant's domains in bold
@@ -136,6 +167,15 @@ def render(dm: DomainAnalysis, gene: str, variant_label: str = "", dpi: int = 20
         hit = [f for f in rest if f in in_variant]
         labels.append(f"Other features ({len(rest)})" + (f", incl. {hit[0][:30]}" if hit else ""))
         keyed = keyed + ["__other__" if not hit else hit[0]]
+    if nmd:
+        handles.append(plt.Rectangle((0, 0), 1, 1, facecolor=NMD_ESCAPE, edgecolor="none"))
+        labels.append("Predicted NMD escape")
+        keyed = keyed + ["__nmd__"]
+        if nmd.start_proximal:
+            handles.append(plt.Rectangle((0, 0), 1, 1, facecolor="white", edgecolor=NMD_ESCAPE, hatch="////",
+                                         linewidth=0.6))
+            labels.append("Possible escape (re-initiation)")
+            keyed = keyed + ["__nmd2__"]
     leg = fig.legend(handles, labels, loc="lower center", ncol=min(4, max(1, len(labels))), fontsize=6.8,
                      frameon=False, handlelength=1.1, handleheight=0.9, columnspacing=1.4,
                      bbox_to_anchor=(0.5, -0.02))

@@ -486,6 +486,10 @@ def test_domain_plot_draws_png():
                         missense=MissenseMap("NM_1", [(614, "R614H", "P/LP"), (700, "A700V", "B/LB")], {}))
     png = domain_plot.render(dm, "RYR1", "p.Arg614Cys", dpi=60)
     assert png.startswith(b"\x89PNG")
+    from claudecurate.sources.nmd import NmdRegions
+    dm.nmd, dm.ptc = NmdRegions("ENST1", 5038, (4991, 5038), (1, 50), exons=106), 5000
+    assert domain_plot.render(dm, "RYR1", "p.Arg614fs", dpi=60).startswith(b"\x89PNG")
+    assert any(line.startswith("NMD:") and "residue 5000" in line for line in dm.summary())
 
 
 # ---- transcript summary, cut-offs, decimals ----------------------------------------------------------
@@ -662,3 +666,30 @@ def test_link_fragment():
     assert link_fragment(None) == {} and read_link(link_fragment("")) is None
     f = link_fragment("gene=RYR1&variant=NM_000540.3%3Ac.1840C%3ET&assembly=hg19")
     assert read_link(f) == ("RYR1", "NM_000540.3:c.1840C>T", "GRCh37")
+
+
+def test_nmd_regions_plus_and_minus_strand():
+    from claudecurate.sources.nmd import regions_from_exons
+    # + strand: three exons of 100 bp at 1000, 2000, 3000; CDS from 1001 to 3060 (inclusive)
+    exons = [(1000, 1099), (2000, 2099), (3000, 3099)]
+    r = regions_from_exons(exons, 1001, 3060, 1)
+    # transcript: CDS starts at mRNA 2, ends at 261 -> 260 nt, 85 aa + stop; last junction at mRNA 200
+    assert r.protein_length == 85
+    assert r.escape == (51, 85)            # codon 51 starts at mRNA 152, wholly within 50 nt of the junction (200)
+    assert r.start_proximal == (1, 50)
+    assert "escape" in r.where(60) and "undergo" not in r.where(60)
+    # the same gene on the - strand gives the same answer
+    flip = [(10000 - e, 10000 - s) for s, e in exons]
+    r2 = regions_from_exons(flip, 10000 - 3060, 10000 - 1001, -1)
+    assert (r2.protein_length, r2.escape, r2.start_proximal) == (85, (51, 85), (1, 50))
+    # single exon: no junction, no NMD anywhere
+    assert regions_from_exons([(1, 400)], 10, 309, 1).escape == (1, 99)
+
+
+def test_ptc_residue():
+    from claudecurate.sources.nmd import ptc_residue
+    fs = _ann(hgvsp="NP_1:p.Gln1756ProfsTer74", consequences=["frameshift_variant"], protein_pos=1756)
+    assert ptc_residue(fs) == 1829
+    stop = _ann(hgvsp="NP_1:p.Arg100Ter", consequences=["stop_gained"], protein_pos=100)
+    assert ptc_residue(stop) == 100
+    assert ptc_residue(_ann(revel=0.5)) is None

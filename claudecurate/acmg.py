@@ -481,6 +481,21 @@ def _null_and_inframe(cur, vcep) -> list[Criterion]:
                     "(NMD escape).")
             else:
                 status, strength, why = MET, "Very Strong", f"Exon {n}/{total}: predicted to undergo NMD."
+            dm = cur.domains
+            if dm and dm.nmd and dm.ptc:
+                # the transcript's exon structure settles where the premature stop falls
+                where = dm.nmd.where(dm.ptc)
+                lead = f"Exon {n}/{total}; premature stop at residue {dm.ptc}, {where} on {dm.nmd.transcript}. "
+                if "escape NMD" in where:
+                    status, strength, why = CONSIDER, "Strong", lead + (
+                        "Use PVS1_Strong only if the truncated region (>10% of the protein or a critical region) "
+                        "is essential to function, else PVS1_Moderate.")
+                elif "re-initiation" in where:
+                    status, strength, why = CONSIDER, "Very Strong", lead + (
+                        "Check for an in-frame downstream start codon that could rescue the protein before "
+                        "applying PVS1 at full strength.")
+                else:
+                    status, strength, why = MET, "Very Strong", lead + "Predicted to undergo NMD."
         elif {"splice_acceptor_variant", "splice_donor_variant"} & cons:
             status, strength, why = CONSIDER, "Very Strong", (
                 "Canonical ±1/2 splice site. Follow the splicing decision tree: predicted exon skipping or cryptic "

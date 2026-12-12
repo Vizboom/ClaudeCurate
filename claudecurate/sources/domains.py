@@ -16,6 +16,8 @@ protein sequence so that stray numbers are not mistaken for variants.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import re
 from dataclasses import dataclass, field
 
@@ -95,6 +97,10 @@ class DomainPaper:
     found_by: list[str] = field(default_factory=list)
 
 
+if TYPE_CHECKING:
+    from .nmd import NmdRegions
+
+
 @dataclass
 class DomainAnalysis:
     accession: str
@@ -115,6 +121,8 @@ class DomainAnalysis:
     gene_papers: int = 0
     notes: list[str] = field(default_factory=list)
     position_note: str = ""                # set when the position is approximate (no protein change)
+    nmd: "NmdRegions | None" = None        # regions where a premature stop escapes NMD
+    ptc: int | None = None                 # residue of the premature stop (nonsense or frameshift)
 
     @property
     def approximate(self) -> bool:
@@ -137,6 +145,14 @@ class DomainAnalysis:
         if self.position_note:
             lines.append(f"Approximate position (no protein change): {self.position_note}. Domain placement is a "
                          "guide only.")
+        if self.nmd:
+            line = f"NMD: {self.nmd.summary}."
+            if self.ptc:
+                line += f" The premature stop (residue {self.ptc}) falls {self.nmd.where(self.ptc)}."
+            if self.length and self.nmd.protein_length != self.length:
+                line += (f" The transcript encodes {self.nmd.protein_length} aa and UniProt {self.length} aa, so the "
+                         "regions are scaled onto the UniProt protein in the map.")
+            lines.append(line)
         if self.focus:
             lines.append(f"Residue {pos} lies in " + "; ".join(
                 f"{d.label} {d.span} ({d.source}{' ' + d.accession if d.source == 'Pfam' else ''})"

@@ -484,7 +484,11 @@ def _domains(doc, cur):
             doc.add_picture(io.BytesIO(domain_plot.render(dm, cur.gene, domain_plot.variant_label(cur.annotation))),
                             width=Cm(16.5))
             doc.add_paragraph("Coloured boxes are Pfam/UniProt domains; the outlined box is the variant's domain. "
-                              "Ticks show ClinVar missense variants: P/LP above the protein, B/LB below.").runs[0].italic = True
+                              "Ticks show ClinVar missense variants: P/LP above the protein, B/LB below. The "
+                              "bottom track shows where a premature stop is predicted to escape nonsense-mediated "
+                              "decay (solid: last exon or last 50 nt of the penultimate exon; hatched: first 150 "
+                              "coding nt, possible escape by re-initiation), from the MANE transcript's exons; "
+                              "▼ marks a frameshift's new stop codon.").runs[0].italic = True
         except Exception as e:  # the picture is optional
             doc.add_paragraph(f"The domain graph could not be drawn ({type(e).__name__}).")
     for line in dm.summary():

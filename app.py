@@ -95,7 +95,7 @@ def pm_links(pmids) -> str:
 
 STEP_NAMES = {"insilico": "Ensembl VEP", "clinvar": "ClinVar", "clinvar_codon": "ClinVar same-codon search",
               "lovd": "LOVD", "gnomad": "gnomAD", "domains": "Domain analysis", "domains_clinvar": "ClinVar domain map",
-              "case_reports": "PubMed case reports"}
+              "case_reports": "PubMed case reports", "nmd": "NMD-escape regions (Ensembl)"}
 
 
 def show_error(cur: Curation, *steps: str) -> None:
@@ -493,14 +493,18 @@ if p:
 
 # ---- 8b. domains ---------------------------------------------------------------------------------
 st.subheader("Domains")
-show_error(cur, "domains", "domains_clinvar")
+show_error(cur, "domains", "domains_clinvar", "nmd")
 dm = cur.domains
 if dm:
     if dm.domains:
         try:
             st.image(domain_plot.render(dm, cur.gene, domain_plot.variant_label(cur.annotation)), width="stretch")
             st.caption("Coloured boxes are Pfam/UniProt domains; the black outline marks the variant's domain. "
-                       "Ticks show ClinVar missense variants: P/LP above the protein, B/LB below.")
+                       "Ticks show ClinVar missense variants: P/LP above the protein, B/LB below. The bottom "
+                       "track shows where a premature stop is predicted to escape nonsense-mediated decay (solid: "
+                       "last exon or last 50 nt of the penultimate exon; hatched: first 150 coding nt, possible "
+                       "escape by re-initiation), computed from the MANE transcript's exons; ▼ marks a "
+                       "frameshift's new stop codon. Compare with DECIPHER's NMD-escape track via the link above.")
         except Exception as e:  # the picture is optional; never fail the page over it
             st.caption(f"The domain graph could not be drawn ({type(e).__name__}).")
     for line in dm.summary():

@@ -195,7 +195,8 @@ For local use only, `CLAUDECURATE_AUTH=off streamlit run app.py` skips sign-in a
 ## Domains and their literature (step 8)
 
 A small graph of the protein comes first: Pfam/UniProt domains in colour, the variant marked with its
-protein change, and ClinVar missense variants as ticks (P/LP above, B/LB below). The same picture goes into
+protein change, ClinVar missense variants as ticks (P/LP above, B/LB below) and the predicted NMD-escape
+regions underneath. The same picture goes into
 the Word report. The domain table and the literature sit in expanders below it.
 
 * **Domain map.** Pfam domains from InterPro, plus UniProt's named features: interaction regions, motifs and
@@ -212,6 +213,19 @@ the Word report. The domain table and the literature sit in expanders below it.
   Each paper is tagged as structure, mechanism, disease variants, functional study of variants, interaction or
   review. The sentence that matters is quoted. Residues the abstracts report inside the domain are listed,
   checked against the protein sequence.
+* **NMD-escape track.** Under the domains, a track shows where a premature stop codon is predicted to escape
+  nonsense-mediated decay, from the exons of the transcript the curation uses (the annotated MANE transcript,
+  else MANE Select, else Ensembl canonical; one Ensembl request):
+  * solid: the last exon and the last 50 nt of the penultimate exon (Nagy & Maquat 1998; Abou Tayoun 2018);
+  * hatched: the first 150 coding nt, where re-initiation may rescue the protein (Lindeboom 2016);
+  * ▼: a frameshift's new stop codon, which is where NMD is decided, not the variant itself.
+
+  DECIPHER shows a similar track, but it blocks automated access and its API needs a registered key, so the
+  regions are computed here with the same exon-junction rule. The DECIPHER protein link sits above the graph
+  for comparison.
+* **Feeds PVS1.** For a nonsense or frameshift variant, PVS1 uses where the premature stop falls: in the
+  escape region it becomes "consider, Strong / Moderate"; elsewhere it is met at Very Strong; in the
+  start-proximal region it asks you to check for a downstream start codon.
 * **Feeds PM1.** When no VCEP PM1 rule places the residue, these counts become a PM1 "consider" note. A VCEP that
   does not use PM1 is respected.
 

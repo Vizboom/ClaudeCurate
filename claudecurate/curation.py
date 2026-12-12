@@ -298,6 +298,10 @@ class Curation:
             approx = self._approx_position(len(p.sequence))
         self.domains = self._run("domains", lambda: domains_mod.analyse(
             self.gene, p.accession, p.sequence, p.name, p.all_regions, self.annotation, missense, approx=approx))
+        if self.domains:
+            from .sources import nmd
+            self.domains.nmd = self._run("nmd", lambda: nmd.nmd_regions(self.gene, tx))
+            self.domains.ptc = nmd.ptc_residue(self.annotation)
 
     def _approx_position(self, length: int):
         """Nearest codon for a variant with no protein change: from its c. position, else from the genome."""
